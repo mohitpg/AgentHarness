@@ -1,8 +1,8 @@
-# AgentIDE
+# AgentHarness
 
 **A desktop IDE where a team of AI agents works for you.**
 
-AgentIDE is an Electron + React app backed by a FastAPI gateway and a
+AgentHarness is an Electron + React app backed by a FastAPI gateway and a
 [LangGraph](https://github.com/langchain-ai/langgraph) supervisor. Every chat
 message is routed to the right specialist agent: one writes code, one reads your
 documents, one looks at images, one searches the web. Long jobs such as indexing a
@@ -92,10 +92,10 @@ Create a `.env` file in the repo root. Every service reads it. The minimum:
 
 ```ini
 # Database, cache and broker (match infra/docker-compose.yml)
-DATABASE_URL=postgresql+asyncpg://agentide:agentide@localhost:5433/agentide
-DATABASE_URL_SYNC=postgresql+psycopg2://agentide:agentide@localhost:5433/agentide
+DATABASE_URL=postgresql+asyncpg://agentharness:agentharness@localhost:5433/agentharness
+DATABASE_URL_SYNC=postgresql+psycopg2://agentharness:agentharness@localhost:5433/agentharness
 REDIS_URL=redis://localhost:6379/0
-RABBITMQ_URL=amqp://agentide:agentide@localhost:5672/
+RABBITMQ_URL=amqp://agentharness:agentharness@localhost:5672/
 
 # LLM
 OPENROUTER_API_KEY=sk-or-...
@@ -108,7 +108,7 @@ GOOGLE_CLIENT_ID=<oauth client id>
 GOOGLE_CLIENT_SECRET=<oauth client secret>
 
 # Where the desktop app finds the gateway
-AGENTIDE_API_URL=http://localhost:8000
+AGENTHARNESS_API_URL=http://localhost:8000
 ```
 
 | Variable | Needed for |
@@ -157,7 +157,7 @@ Sign in with Google in the desktop app and start chatting.
 |---|---|
 | http://localhost:8000/docs | API docs (Swagger) |
 | http://localhost:8000/health | Liveness check |
-| http://localhost:15672 | RabbitMQ management (`agentide` / `agentide`) |
+| http://localhost:15672 | RabbitMQ management (`agentharness` / `agentharness`) |
 | http://localhost:5080 | OpenObserve (traces, metrics, logs) |
 
 ---
@@ -206,7 +206,7 @@ packages/
 infra/
   docker-compose.yml   Local Postgres, Redis, RabbitMQ, OpenObserve
   docker/              Shared multi-stage Dockerfile for the Python images
-  helm/                Helm charts: agentide (app) and agentide-data (data stores)
+  helm/                Helm charts: agentharness (app) and agentharness-data (data stores)
   gcp/                 One-time GKE bootstrap script and guide
 .github/workflows/     CI, image builds, deploys, desktop builds, releases
 ```

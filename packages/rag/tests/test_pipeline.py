@@ -198,3 +198,25 @@ async def test_ingest_rejects_empty_documents(bad: bytes) -> None:
         await pipeline.ingest(
             None, scope=SCOPE, filename="empty.txt", content_type="text/plain", data=bad  # type: ignore[arg-type]
         )
+
+
+async def test_ingest_into_a_queued_document_fills_that_row() -> None:
+    store = FakeStore()
+    pipeline = RagPipeline(embedder=FakeEmbedder(), reranker=FakeReranker(), store=store)
+    doc_id = uuid.uuid4()
+    result = await pipeline.ingest(
+        None, scope=SCOPE, filename="a.txt", content_type="text/plain",  # type: ignore[arg-type]
+        data=b"hello world", document_id=doc_id,
+    )
+    assert result.document_id == doc_id
+    assert store.documents == []  # no new row; the queued one is filled
+    assert store.chunks
+
+
+async def test_status_updates_and_listing_include_progress() -> None:
+    store = VectorStore()
+    session = RecordingSession()
+    await store.set_status(session, uuid.uuid4(), "indexing", progress=10)  # type: ignore[arg-type]
+    await store.list_documents(session, SCOPE)  # type: ignore[arg-type]
+    assert "SET status = :status" in session.calls[0][0]
+    assert "status" in session.calls[1][0] and "progress" in session.calls[1][0]

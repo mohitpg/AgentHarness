@@ -2,7 +2,7 @@ name: Build images
 
 # Reusable: builds the seven Python images from infra/docker/python.Dockerfile
 # and pushes each to Artifact Registry as
-# <GCP_REGION>-docker.pkg.dev/<GCP_PROJECT>/agentide/<image>:<tag>.
+# <GCP_REGION>-docker.pkg.dev/<GCP_PROJECT>/agentharness/<image>:<tag>.
 # The caller must grant id-token: write (Workload Identity Federation).
 
 on:
@@ -25,7 +25,7 @@ jobs:
       # Let the other images finish (and fill their cache) when one fails.
       fail-fast: false
       matrix:
-        # The image is the workspace package minus "agentide-". Keep in step
+        # The image is the workspace package minus "agentharness-". Keep in step
         # with IMAGES in release.yml.
         image:
           - api
@@ -36,7 +36,7 @@ jobs:
           - agent-vision
           - agent-web
     env:
-      REGISTRY: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT }}/agentide
+      REGISTRY: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT }}/agentharness
     steps:
       - uses: actions/checkout@v7
 
@@ -59,7 +59,7 @@ jobs:
         with:
           context: .
           file: infra/docker/python.Dockerfile
-          build-args: PACKAGE=agentide-${{ matrix.image }}
+          build-args: PACKAGE=agentharness-${{ matrix.image }}
           tags: ${{ env.REGISTRY }}/${{ matrix.image }}:${{ inputs.tag }}
           push: true
           # A plain image manifest, no attestation index, so release.yml can

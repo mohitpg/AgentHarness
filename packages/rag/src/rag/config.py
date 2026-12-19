@@ -1,9 +1,8 @@
 """
 RAG configuration.
 
-A small, dependency-light config object (mirrors the `LLMConfig` pattern used by
-the orchestrator and agents) so `packages/rag` never imports `api.*`. The API
-layer builds a `RagConfig` from its own `Settings` and injects it.
+A small, dependency-light config object (so `packages/rag` never imports app
+settings. The API and the runner build a `RagConfig` from their own settings.
 """
 
 from __future__ import annotations
@@ -19,8 +18,8 @@ class RagConfig:
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     embedding_dim: int = 384  # MUST match the vector(N) column in the migration
 
-    # ── Reranker (sentence-transformers CrossEncoder) ─────────────────────────
-    reranker_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+    # ── Reranker (fastembed TextCrossEncoder, ONNX) ───────────────────────────
+    reranker_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
 
     # ── Chunking ──────────────────────────────────────────────────────────────
     chunk_tokens: int = 512

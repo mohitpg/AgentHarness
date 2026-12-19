@@ -1,12 +1,12 @@
 [project]
-name = "agentide-mcp"
+name = "agentharness-mcp"
 version = "0.1.0"
 description = "MCP manager: server lifecycle, capability discovery, per-agent tool allow-lists"
 requires-python = ">=3.12"
 dependencies = [
     "mcp>=1.0",
     "pydantic>=2.5",
-    "agentide-schemas",
+    "agentharness-schemas",
     "opentelemetry-api>=1.45",  # tool-call spans (no-op unless the host process exports)
 ]
 
@@ -24,4 +24,4 @@ build-backend = "hatchling.build"
 packages = ["src/mcp_manager"]
 
 [tool.uv.sources]
-agentide-schemas = { workspace = true }
+agentharness-schemas = { workspace = true }

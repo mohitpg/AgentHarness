@@ -19,7 +19,7 @@ import pytest
 from api.config import Settings
 from api.db.session import get_db
 from api.main import app
-from api.models import Conversation, Image, Project, RefreshToken, Task, User
+from api.models import Project, RefreshToken, User
 from api.routers.auth import get_google_oauth
 from api.services.google_oauth import (
     JWKS_URL,
@@ -38,7 +38,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from httpx import ASGITransport, AsyncClient
 from jose import jwk, jwt
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
@@ -124,12 +124,8 @@ async def factory():
         poolclass=StaticPool,
     )
     async with engine.begin() as conn:
-        for model in (User, Project, RefreshToken, Conversation, Task, Image):
+        for model in (User, Project, RefreshToken):
             await conn.run_sync(model.__table__.create)
-        # rag_documents is raw-SQL owned (packages/rag); just the owner columns.
-        await conn.execute(text(
-            "CREATE TABLE rag_documents (id TEXT PRIMARY KEY, user_id TEXT, project_id TEXT)"
-        ))
     yield async_sessionmaker(engine, expire_on_commit=False)
     await engine.dispose()
 
@@ -262,7 +258,9 @@ async def test_login_rejects_bad_code(client):
 
 
 async def test_login_requires_a_loopback_redirect(client):
-    resp = await client.post("/auth/google", json={**_LOGIN, "redirect_uri": "https://evil.example/cb"})
+    resp = await client.post(
+        "/auth/google", json={**_LOGIN, "redirect_uri": "https://evil.example/cb"}
+    )
     assert resp.status_code == 422
 
 
@@ -307,21 +305,11 @@ def _identity(sub: str, email: str) -> GoogleIdentity:
     return GoogleIdentity(sub=sub, email=email, name=None, picture=None)
 
 
-async def test_first_user_adopts_pre_auth_rows_later_users_do_not(factory):
-    legacy_conv = uuid.uuid4()
+async def test_first_user_is_admin_later_users_are_not(factory):
     async with factory() as db:
-        db.add(Conversation(id=legacy_conv, title="old chat"))
-        await db.execute(text("INSERT INTO rag_documents (id) VALUES ('doc-1')"))
-        await db.commit()
-
         first = await upsert_google_user(db, _identity("s1", "a@x.com"), SETTINGS)
         second = await upsert_google_user(db, _identity("s2", "b@x.com"), SETTINGS)
         await db.commit()
-
-        conv = await db.get(Conversation, legacy_conv)
-        assert conv.user_id == first.id and conv.project_id is not None
-        owner = (await db.execute(text("SELECT user_id FROM rag_documents"))).scalar_one()
-        assert uuid.UUID(str(owner)) == first.id
         assert first.is_superuser and not second.is_superuser
 
 

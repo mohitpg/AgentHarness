@@ -19,7 +19,7 @@ export default function LoginScreen({ busy, error }: Props): JSX.Element {
             <polyline points="16 18 22 12 16 6" />
             <polyline points="8 6 2 12 8 18" />
           </svg>
-          AgentIDE
+          AgentHarness
         </div>
         <p className="login-sub">Sign in to get to your projects.</p>
 

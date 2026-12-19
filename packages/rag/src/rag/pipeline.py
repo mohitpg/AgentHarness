@@ -83,7 +83,10 @@ class RagPipeline:
         data: bytes,
         source: str = "upload",
         session_id: uuid.UUID | None = None,
+        document_id: uuid.UUID | None = None,
     ) -> IngestResult:
+        """Index ``data``. With ``document_id``, fill that pre-created (queued)
+        row instead of inserting a new one, which is how queued indexing runs."""
         text_content = extract_text(filename, content_type, data)
         chunks = chunk_text(
             text_content,
@@ -93,7 +96,7 @@ class RagPipeline:
         if not chunks:
             raise ValueError(f"{filename!r} produced no chunks")
         trace.get_current_span().set_attributes(
-            {"agentide.rag.bytes": len(data), "agentide.rag.chunks": len(chunks)}
+            {"agentharness.rag.bytes": len(data), "agentharness.rag.chunks": len(chunks)}
         )
 
         embedder = self._get_embedder()
@@ -102,15 +105,16 @@ class RagPipeline:
                 embedder.embed_documents, [c.text for c in chunks]
             )
 
-        document_id = await self.store.add_document(
-            session,
-            scope=scope,
-            filename=filename,
-            content_type=content_type,
-            source=source,
-            session_id=session_id,
-            byte_size=len(data),
-        )
+        if document_id is None:
+            document_id = await self.store.add_document(
+                session,
+                scope=scope,
+                filename=filename,
+                content_type=content_type,
+                source=source,
+                session_id=session_id,
+                byte_size=len(data),
+            )
         await self.store.add_chunks(
             session,
             document_id,
@@ -154,9 +158,9 @@ class RagPipeline:
         candidates: list[Candidate] = merge_candidates(vector_hits, keyword_hits)
         span = trace.get_current_span()
         span.set_attributes({
-            "agentide.rag.vector_hits": len(vector_hits),
-            "agentide.rag.keyword_hits": len(keyword_hits),
-            "agentide.rag.candidates": len(candidates),
+            "agentharness.rag.vector_hits": len(vector_hits),
+            "agentharness.rag.keyword_hits": len(keyword_hits),
+            "agentharness.rag.candidates": len(candidates),
         })
         if not candidates:
             return []
@@ -166,7 +170,7 @@ class RagPipeline:
             ranked = await asyncio.to_thread(
                 apply_rerank, reranker, query, candidates, lambda c: c.content, top_k
             )
-        span.set_attribute("agentide.rag.hits", len(ranked))
+        span.set_attribute("agentharness.rag.hits", len(ranked))
         return [
             SearchHit(
                 chunk_id=r.item.chunk_id,

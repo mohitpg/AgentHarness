@@ -1,14 +1,8 @@
 name: Deploy dev
 
-# Every push to main: checks, then images tagged sha-<short>, then a deploy to
-# agentide-dev, then desktop installers for the dev API as workflow artifacts.
-# Run it by hand (workflow_dispatch) to put another branch on dev. Pushes that
-# change only Markdown files don't deploy.
+# Manual only (workflow_dispatch) while the AgentHarness refactor is in flight
 
 on:
-  push:
-    branches: [main]
-    paths-ignore: ["**.md"]
   workflow_dispatch:
 
 # Runs go one at a time, in order. A newer push waiting here replaces an older
@@ -63,4 +57,4 @@ jobs:
     uses: ./.github/workflows/build-desktop.yml
     with:
       api-url: ${{ needs.deploy.outputs.api-url }}
-      artifact-prefix: agentide-desktop-dev
+      artifact-prefix: agentharness-desktop-dev

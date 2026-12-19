@@ -52,7 +52,7 @@ jobs:
       - name: Build installer
         env:
           # Read by vite.config.ts and baked into the main process.
-          AGENTIDE_API_URL: ${{ inputs.api-url }}
+          AGENTHARNESS_API_URL: ${{ inputs.api-url }}
           VERSION: ${{ inputs.version }}
           # Unsigned builds: don't look for a signing identity on macOS.
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
@@ -70,9 +70,9 @@ jobs:
         with:
           name: ${{ inputs.artifact-prefix }}-${{ runner.os }}
           path: |
-            apps/desktop/release/*/AgentIDE-Windows-*-Setup.exe
-            apps/desktop/release/*/AgentIDE-Mac-*-Installer.dmg
-            apps/desktop/release/*/AgentIDE-Linux-*.AppImage
+            apps/desktop/release/*/AgentHarness-Windows-*-Setup.exe
+            apps/desktop/release/*/AgentHarness-Mac-*-Installer.dmg
+            apps/desktop/release/*/AgentHarness-Linux-*.AppImage
           if-no-files-found: error
           compression-level: 0
           retention-days: ${{ inputs.retention-days }}

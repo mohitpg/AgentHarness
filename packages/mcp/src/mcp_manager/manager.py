@@ -148,7 +148,7 @@ class MCPManager:
         with _tracer.start_as_current_span(f"execute_tool {et.tool.name}", attributes={
             "gen_ai.operation.name": "execute_tool",
             "gen_ai.tool.name": et.tool.name,
-            "agentide.mcp.server": et.server_id,
+            "agentharness.mcp.server": et.server_id,
         }):
             return await conn.call_tool(et.tool.name, arguments or {})
 

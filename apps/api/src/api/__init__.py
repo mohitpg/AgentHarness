@@ -1,1 +1,1 @@
-"""AgentIDE API Gateway."""
+"""AgentHarness API Gateway."""

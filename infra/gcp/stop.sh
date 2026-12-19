@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pause AgentIDE on GKE to stop paying for compute, and resume it later (see
+# Pause AgentHarness on GKE to stop paying for compute, and resume it later (see
 # infra/gcp/README.md, "Pausing").
 #
 #   PROJECT_ID=my-project bash infra/gcp/stop.sh            # pause dev and prod
@@ -13,28 +13,28 @@
 # only its management fee, which the GKE free tier covers for one cluster.
 #
 # Each scaled object keeps its old replica count in the annotation
-# agentide.io/paused-replicas, which resume reads back. Both actions are safe
+# agentharness.io/paused-replicas, which resume reads back. Both actions are safe
 # to re-run.
 #
-# Optional env: REGION (us-central1), CLUSTER (agentide), ENVS ("dev prod").
+# Optional env: REGION (us-central1), CLUSTER (agentharness), ENVS ("dev prod").
 # The shared namespaces (OpenObserve, cert-manager, the CNPG operator) are
 # paused only when every env is, and resumed with any env.
 set -euo pipefail
 
 PROJECT_ID="${PROJECT_ID:?set PROJECT_ID to your GCP project id}"
 REGION="${REGION:-us-central1}"
-CLUSTER="${CLUSTER:-agentide}"
+CLUSTER="${CLUSTER:-agentharness}"
 read -r -a ENVS <<<"${ENVS:-dev prod}"
 
 ALL_ENVS="dev prod"
-PG_CLUSTER=agentide-pg  # postgres.name in infra/helm/agentide-data/values.yaml
+PG_CLUSTER=agentharness-pg  # postgres.name in infra/helm/agentharness-data/values.yaml
 OBSERVABILITY_NS=observability
 # Resume brings these up first: the CNPG operator and its webhooks must run
 # before the Postgres clusters can wake.
 ADDON_NAMESPACES=(cert-manager cnpg-system)
-ANNOTATION=agentide.io/paused-replicas
+ANNOTATION=agentharness.io/paused-replicas
 
-namespace() { echo "agentide-$1"; }
+namespace() { echo "agentharness-$1"; }
 
 log() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 exists() { "$@" >/dev/null 2>&1; }
@@ -66,7 +66,7 @@ pause_kind() {  # <namespace> <deployment|statefulset>
 resume_kind() {  # <namespace> <deployment|statefulset>
   local ns=$1 kind=$2 name replicas
   kubectl -n "$ns" get "$kind" \
-    -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.annotations.agentide\.io/paused-replicas}{"\n"}{end}' |
+    -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.annotations.agentharness\.io/paused-replicas}{"\n"}{end}' |
     while read -r name replicas; do
       [ -n "$name" ] && [ -n "$replicas" ] || continue
       kubectl -n "$ns" scale "$kind/$name" --replicas "$replicas" >/dev/null

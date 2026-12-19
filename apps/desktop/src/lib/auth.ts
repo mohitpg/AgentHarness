@@ -77,7 +77,7 @@ function signedOut(error: string | null = null): void {
 // On launch: resume the persisted session, if the main process has one.
 export async function restoreSession(): Promise<void> {
   if (!window.auth) {
-    signedOut('Sign-in needs the AgentIDE desktop app.')
+    signedOut('Sign-in needs the AgentHarness desktop app.')
     return
   }
   try {
@@ -107,7 +107,7 @@ export async function logout(): Promise<void> {
   }
 }
 
-// Single-flight refresh shared by the timer, 401 retries, and socket reconnects.
+// Single-flight refresh shared by the timer, 401 retries, and stream reconnects.
 let refreshing: Promise<string | null> | null = null
 export function refreshAccessToken(): Promise<string | null> {
   if (!window.auth) return Promise.resolve(null)
@@ -132,8 +132,7 @@ export function getAccessToken(): string | null {
   return accessToken
 }
 
-// The project every scoped request runs in (sent as X-Project-Id / in the
-// socket auth frame). Set by the project gate before the app's hooks mount.
+// The project every scoped request runs in (sent as X-Project-Id). Set by the project gate before the app's hooks mount.
 export function setActiveProjectId(id: string | null): void {
   activeProjectId = id
 }
@@ -157,13 +156,3 @@ export async function authFetch(url: string, init: RequestInit = {}): Promise<Re
   if (!fresh) return res
   return fetch(url, withAuth(init, fresh))
 }
-
-// First frame on /chat/ws and /tasks/ws (browsers can't set WS headers, and a
-// token in the URL would land in server logs).
-export function socketAuthFrame(): string {
-  return JSON.stringify({ type: 'auth', token: accessToken, project_id: activeProjectId })
-}
-
-// Close codes the gateway uses for a failed socket handshake (api/deps.py).
-export const WS_UNAUTHORIZED = 4401
-export const WS_FORBIDDEN = 4403

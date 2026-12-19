@@ -1,7 +1,7 @@
 name: CI
 
 on:
-  # Pushes to main run these checks as the first stage of deploy-dev.yml, and
+  # Manual dev deploys run these checks as the first stage of deploy-dev.yml, and
   # releases as the first stage of release.yml, through workflow_call.
   # Changes that touch only Markdown files don't run it.
   push:
@@ -16,28 +16,27 @@ permissions:
   contents: read
 
 jobs:
-  # Lint and typecheck jobs are commented out for now; only the tests gate deploys.
-  # # ── Python lint ────────────────────────────────────────────────────────────
-  # python-lint:
-  #   name: Python lint (ruff)
-  #   runs-on: ubuntu-latest
-  #   steps:
-  #     - uses: actions/checkout@v7
+  # ── Python lint ────────────────────────────────────────────────────────────
+  python-lint:
+    name: Python lint (ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
 
-  #     # Caching stays on its default, auto: on for pushes and PRs, off for
-  #     # releases (guarding the release run against a poisoned cache).
-  #     - uses: astral-sh/setup-uv@v10.3.2  # no floating v10 tag exists
-  #       with:
-  #         version: "latest"
+      # Caching stays on its default, auto: on for pushes and PRs, off for
+      # releases (guarding the release run against a poisoned cache).
+      - uses: astral-sh/setup-uv@v10.3.2  # no floating v10 tag exists
+        with:
+          version: "latest"
 
-  #     - name: Install workspace deps
-  #       run: uv sync --all-packages
+      - name: Install workspace deps
+        run: uv sync --all-packages
 
-  #     - name: Ruff check
-  #       run: uv run ruff check .
+      - name: Ruff check
+        run: uv run ruff check .
 
-  #     - name: Ruff format check
-  #       run: uv run ruff format --check .
+      - name: Ruff format check
+        run: uv run ruff format --check .
 
   # ── Python tests ───────────────────────────────────────────────────────────
   python-test:
@@ -47,13 +46,13 @@ jobs:
       postgres:
         image: pgvector/pgvector:pg16
         env:
-          POSTGRES_USER: agentide
-          POSTGRES_PASSWORD: agentide
-          POSTGRES_DB: agentide_test
+          POSTGRES_USER: agentharness
+          POSTGRES_PASSWORD: agentharness
+          POSTGRES_DB: agentharness_test
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U agentide"
+          --health-cmd "pg_isready -U agentharness"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 10
@@ -69,8 +68,8 @@ jobs:
           --health-retries 10
 
     env:
-      DATABASE_URL: postgresql+asyncpg://agentide:agentide@localhost:5432/agentide_test
-      DATABASE_URL_SYNC: postgresql+psycopg2://agentide:agentide@localhost:5432/agentide_test
+      DATABASE_URL: postgresql+asyncpg://agentharness:agentharness@localhost:5432/agentharness_test
+      DATABASE_URL_SYNC: postgresql+psycopg2://agentharness:agentharness@localhost:5432/agentharness_test
       REDIS_URL: redis://localhost:6379/0
       SECRET_KEY: ci-test-secret-key-not-for-production
 
@@ -87,33 +86,33 @@ jobs:
         run: uv sync --all-packages
 
       - name: Run migrations
-        run: cd apps/api && uv run alembic upgrade head
+        run: cd packages/store && uv run alembic upgrade head
 
       - name: Run tests
         run: uv run pytest --tb=short
 
-  # # ── Desktop typecheck ──────────────────────────────────────────────────────
-  # desktop-typecheck:
-  #   name: Desktop typecheck + lint
-  #   runs-on: ubuntu-latest
-  #   defaults:
-  #     run:
-  #       working-directory: apps/desktop
+  # ── Desktop typecheck ──────────────────────────────────────────────────────
+  desktop-typecheck:
+    name: Desktop typecheck + lint
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/desktop
 
-  #   steps:
-  #     - uses: actions/checkout@v7
+    steps:
+      - uses: actions/checkout@v7
 
-  #     - uses: actions/setup-node@v7
-  #       with:
-  #         node-version: "22"
-  #         cache: "npm"
-  #         cache-dependency-path: apps/desktop/package-lock.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: apps/desktop/package-lock.json
 
-  #     - name: Install deps
-  #       run: npm ci
+      - name: Install deps
+        run: npm ci
 
-  #     - name: TypeScript typecheck
-  #       run: npm run typecheck
+      - name: TypeScript typecheck
+        run: npm run typecheck
 
-  #     - name: ESLint
-  #       run: npm run lint
+      - name: ESLint
+        run: npm run lint

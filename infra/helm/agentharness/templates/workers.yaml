@@ -1,0 +1,62 @@
+{{- $workerSel := include "agentharness.selectorLabels" (dict "root" $ "name" "worker") -}}
+# Celery worker: indexing and default queues, prefork pool.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  labels:
+    {{- include "agentharness.labels" . | nindent 4 }}
+    {{- $workerSel | nindent 4 }}
+spec:
+  replicas: {{ .Values.worker.replicas }}
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      {{- $workerSel | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "agentharness.labels" . | nindent 8 }}
+        {{- $workerSel | nindent 8 }}
+      annotations:
+        {{- include "agentharness.podAnnotations" . | nindent 8 }}
+        {{- if .Values.uploads.enabled }}
+        gke-gcsfuse/volumes: "true"
+        {{- end }}
+    spec:
+      serviceAccountName: {{ .Values.serviceAccount.name }}
+      securityContext:
+        {{- include "agentharness.podSecurityContext" . | nindent 8 }}
+      # SIGTERM starts Celery's warm shutdown: running tasks get this long to
+      # finish. With acks_late, a task cut off here is redelivered.
+      terminationGracePeriodSeconds: 120
+      containers:
+        - name: worker
+          image: {{ include "agentharness.image" (dict "root" $ "name" "workers") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - celery
+            - -A
+            - workers.app:celery_app
+            - worker
+            - --loglevel=info
+            - -Q
+            - default,indexing
+            - --concurrency={{ .Values.worker.concurrency }}
+          envFrom:
+            - configMapRef:
+                name: agentharness-config
+            - secretRef:
+                name: {{ .Values.secretName }}
+          env:
+            {{- include "agentharness.databaseEnv" . | nindent 12 }}
+            {{- include "agentharness.rabbitmqEnv" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.worker.resources | nindent 12 }}
+          securityContext:
+            {{- include "agentharness.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        {{- include "agentharness.dataVolume" . | nindent 8 }}

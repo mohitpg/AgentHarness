@@ -16,17 +16,13 @@ class RagDocumentRead(BaseModel):
     content_type: str | None = None
     source: str
     session_id: uuid.UUID | None = None
+    # queued | indexing | ready | failed
+    status: str = "ready"
+    progress: int = 0
+    error: str | None = None
     num_chunks: int
     byte_size: int | None = None
     created_at: datetime
-
-
-class IngestResponse(BaseModel):
-    """Result of indexing an uploaded document."""
-
-    document_id: uuid.UUID
-    filename: str
-    num_chunks: int
 
 
 class RagSearchRequest(BaseModel):

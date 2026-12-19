@@ -1,13 +1,13 @@
-"""agentide-telemetry: OpenTelemetry → OpenObserve bootstrap shared by every service."""
+"""agentharness-telemetry: OpenTelemetry → OpenObserve bootstrap shared by every service."""
 
 from telemetry.config import TelemetrySettings, get_telemetry_settings
-from telemetry.llm import LLMTelemetryCallback, llm_callbacks
+from telemetry.llm import LLMCall, llm_span
 from telemetry.setup import setup_telemetry
 
 __all__ = [
-    "LLMTelemetryCallback",
+    "LLMCall",
     "TelemetrySettings",
     "get_telemetry_settings",
-    "llm_callbacks",
+    "llm_span",
     "setup_telemetry",
 ]

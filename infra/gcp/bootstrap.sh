@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-time GCP and cluster setup for AgentIDE (see infra/gcp/README.md).
+# One-time GCP and cluster setup for AgentHarness (see infra/gcp/README.md).
 #
 # Run from any directory, in Cloud Shell or a shell with gcloud, kubectl (plus
 # gke-gcloud-auth-plugin), helm and openssl:
@@ -13,8 +13,8 @@
 # Every step is safe to re-run: it creates what's missing and leaves existing
 # resources (and generated passwords) as they are.
 #
-# Optional env: REGION (us-central1), CLUSTER (agentide), GITHUB_REPO
-# (mohitpg/AgentIDE), OPENOBSERVE_EMAIL / OPENOBSERVE_PASSWORD (the OpenObserve
+# Optional env: REGION (us-central1), CLUSTER (agentharness), GITHUB_REPO
+# (mohitpg/AgentHarness), OPENOBSERVE_EMAIL / OPENOBSERVE_PASSWORD (the OpenObserve
 # root user; the password is generated if unset), and chart versions to pin:
 # CERT_MANAGER_VERSION, CNPG_CHART_VERSION, BARMAN_PLUGIN_CHART_VERSION,
 # OPENOBSERVE_CHART_VERSION (unset = the latest chart).
@@ -22,24 +22,24 @@ set -euo pipefail
 
 PROJECT_ID="${PROJECT_ID:?set PROJECT_ID to your GCP project id}"
 REGION="${REGION:-us-central1}"
-CLUSTER="${CLUSTER:-agentide}"
-GITHUB_REPO="${GITHUB_REPO:-mohitpg/AgentIDE}"
+CLUSTER="${CLUSTER:-agentharness}"
+GITHUB_REPO="${GITHUB_REPO:-mohitpg/AgentHarness}"
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ENVS=(dev prod)
-AR_REPO=agentide
+AR_REPO=agentharness
 WIF_POOL=github
-WIF_PROVIDER=agentide
+WIF_PROVIDER=agentharness
 DEPLOYER_SA="gh-deployer@${PROJECT_ID}.iam.gserviceaccount.com"
 OBSERVABILITY_NS=observability
 
-# Names shared with the Helm charts' defaults (infra/helm/agentide*/values.yaml).
-namespace() { echo "agentide-$1"; }
-ip_name() { echo "agentide-$1-ip"; }
-uploads_bucket() { echo "${PROJECT_ID}-agentide-uploads-$1"; }
-backup_bucket() { echo "${PROJECT_ID}-agentide-pg-backups-$1"; }
-APP_KSA=agentide    # the app chart's serviceAccount.name (api + worker pods)
-PG_KSA=agentide-pg  # CNPG names the instances' ServiceAccount after the Cluster
+# Names shared with the Helm charts' defaults (infra/helm/agentharness*/values.yaml).
+namespace() { echo "agentharness-$1"; }
+ip_name() { echo "agentharness-$1-ip"; }
+uploads_bucket() { echo "${PROJECT_ID}-agentharness-uploads-$1"; }
+backup_bucket() { echo "${PROJECT_ID}-agentharness-pg-backups-$1"; }
+APP_KSA=agentharness    # the app chart's serviceAccount.name (api + worker pods)
+PG_KSA=agentharness-pg  # CNPG names the instances' ServiceAccount after the Cluster
 
 log() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 skip() { printf '    %s already exists\n' "$*"; }
@@ -103,7 +103,7 @@ step_registry() {
     skip "repository $AR_REPO"
   else
     gc artifacts repositories create "$AR_REPO" --location "$REGION" \
-      --repository-format docker --description "AgentIDE images"
+      --repository-format docker --description "AgentHarness images"
   fi
 
   # Every push to main pushes seven images (the torch ones are large). Keep
@@ -197,7 +197,7 @@ step_github() {
   else
     gc iam workload-identity-pools providers create-oidc "$WIF_PROVIDER" \
       --location global --workload-identity-pool "$WIF_POOL" \
-      --display-name "AgentIDE repository" \
+      --display-name "AgentHarness repository" \
       --issuer-uri "https://token.actions.githubusercontent.com" \
       --attribute-mapping "google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref" \
       --attribute-condition "assertion.repository == '${GITHUB_REPO}'"
@@ -265,7 +265,7 @@ step_observability() {
     skip "secret openobserve-root"
   else
     kubectl -n "$OBSERVABILITY_NS" create secret generic openobserve-root \
-      --from-literal ZO_ROOT_USER_EMAIL="${OPENOBSERVE_EMAIL:-root@agentide.local}" \
+      --from-literal ZO_ROOT_USER_EMAIL="${OPENOBSERVE_EMAIL:-root@agentharness.local}" \
       --from-literal ZO_ROOT_USER_PASSWORD="${OPENOBSERVE_PASSWORD:-$(openssl rand -hex 16)-Aa1}"
   fi
 
@@ -285,9 +285,9 @@ step_observability() {
 }
 
 step_data() {
-  log "Data services (infra/helm/agentide-data)"
+  log "Data services (infra/helm/agentharness-data)"
   kube_credentials
-  local chart="$REPO_ROOT/infra/helm/agentide-data"
+  local chart="$REPO_ROOT/infra/helm/agentharness-data"
   for env in "${ENVS[@]}"; do
     local ns
     ns="$(namespace "$env")"
@@ -295,20 +295,20 @@ step_data() {
 
     # RabbitMQ only reads the password when its volume is empty, so this is
     # generated once and never replaced. The app chart reads the same secret.
-    if exists kubectl -n "$ns" get secret agentide-rabbitmq; then
-      skip "secret $ns/agentide-rabbitmq"
+    if exists kubectl -n "$ns" get secret agentharness-rabbitmq; then
+      skip "secret $ns/agentharness-rabbitmq"
     else
-      kubectl -n "$ns" create secret generic agentide-rabbitmq \
+      kubectl -n "$ns" create secret generic agentharness-rabbitmq \
         --from-literal password="$(openssl rand -hex 24)"
     fi
 
-    helm upgrade --install agentide-data "$chart" \
+    helm upgrade --install agentharness-data "$chart" \
       --namespace "$ns" \
       -f "$chart/values-$env.yaml" \
       --set postgres.backup.bucket="$(backup_bucket "$env")" \
       --wait --timeout 10m
     # Helm's --wait doesn't know CNPG's Cluster kind.
-    kubectl -n "$ns" wait clusters.postgresql.cnpg.io/agentide-pg --for condition=Ready --timeout 10m
+    kubectl -n "$ns" wait clusters.postgresql.cnpg.io/agentharness-pg --for condition=Ready --timeout 10m
   done
 }
 
@@ -338,12 +338,12 @@ EOF
   cat <<'EOF'
 Optional per environment: AUTH_ADMIN_EMAILS (comma-separated; set it for
 production so the first sign-in isn't made admin). Optional repository
-variable: GKE_CLUSTER, if the cluster isn't named agentide.
+variable: GKE_CLUSTER, if the cluster isn't named agentharness.
 
 Environment secrets (both environments): SECRET_KEY, A2A_AUTH_TOKEN,
 OPENROUTER_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY, SERPER_API_KEY,
 GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, OPENOBSERVE_AUTH_TOKEN.
-RabbitMQ's password stays in the cluster (secret agentide-rabbitmq).
+RabbitMQ's password stays in the cluster (secret agentharness-rabbitmq).
 
 OPENOBSERVE_AUTH_TOKEN is base64("email:password") of the OpenObserve user;
 for the root user, print it with:

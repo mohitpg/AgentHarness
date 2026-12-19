@@ -7,25 +7,16 @@ pre-existing account gets linked rather than duplicated. Every user always has a
 least one project, so a fresh account gets a "Default" project.
 
 Admin bootstrap: when `AUTH_ADMIN_EMAILS` is set, admin status is synced to it on
-every sign-in. With it unset, the very first account becomes the admin. The first
-account also adopts rows created
-before auth existed (their owner columns are NULL), so a single-user install keeps
-its chat history, tasks, uploads, and indexed documents.
+every sign-in. With it unset, the very first account becomes the admin.
 """
 
 from __future__ import annotations
 
-import uuid
-
-from sqlalchemy import Uuid, bindparam, func, or_, select, text, update
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.config import Settings
-from api.models.conversation import Conversation
-from api.models.image import Image
-from api.models.project import Project
-from api.models.task import Task
-from api.models.user import User
+from api.models import Project, User
 from api.services.google_oauth import GoogleIdentity
 
 DEFAULT_PROJECT_NAME = "Default"
@@ -50,21 +41,6 @@ async def ensure_default_project(db: AsyncSession, user: User) -> Project:
         db.add(project)
         await db.flush()
     return project
-
-
-async def adopt_legacy_rows(db: AsyncSession, user_id: uuid.UUID, project_id: uuid.UUID) -> None:
-    """Assign every pre-auth (ownerless) row to ``user_id`` / ``project_id``."""
-    owner = {"user_id": user_id, "project_id": project_id}
-    for model in (Conversation, Task, Image):
-        await db.execute(update(model).where(model.user_id.is_(None)).values(**owner))
-    # rag_documents isn't an ORM model (packages/rag owns it via raw SQL).
-    await db.execute(
-        text(
-            "UPDATE rag_documents SET user_id = :user_id, project_id = :project_id "
-            "WHERE user_id IS NULL"
-        ).bindparams(bindparam("user_id", type_=Uuid), bindparam("project_id", type_=Uuid)),
-        owner,
-    )
 
 
 async def upsert_google_user(
@@ -102,7 +78,5 @@ async def upsert_google_user(
         user.is_superuser = True
     await db.flush()
 
-    project = await ensure_default_project(db, user)
-    if is_first:
-        await adopt_legacy_rows(db, user.id, project.id)
+    await ensure_default_project(db, user)
     return user

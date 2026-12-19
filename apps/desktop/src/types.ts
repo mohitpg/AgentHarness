@@ -1,6 +1,6 @@
-// Mirrors apps/api DTOs and packages/schemas StreamEvent.
+// Mirrors the apps/api DTOs and the packages/schemas session event contract.
 
-// A project scopes all user data (chats, tasks, uploads, indexed docs).
+// A project scopes all user data (sessions, uploads, indexed docs).
 export interface Project {
   id: string
   name: string
@@ -8,84 +8,79 @@ export interface Project {
   updated_at: string
 }
 
+export type SessionStatus = 'idle' | 'running' | 'awaiting_input' | 'error'
+
 export interface Session {
   id: string
   title: string | null
+  status: SessionStatus
+  model: string | null
+  permission_mode: string
+  last_seq: number
+  input_tokens: number
+  output_tokens: number
+  cost_usd: string
   created_at: string
   updated_at: string
 }
 
-// One intermediate specialist step shown as a collapsible "Thinking" disclosure
-// on an assistant message (built live from agent_step + thinking-channel tokens).
-export interface AgentStep {
-  agent: string
-  skill?: string | null
-  content: string
-  done: boolean
+export interface MessageAccepted {
+  seq: number
+  run_id: string | null
 }
 
-export interface Message {
+export interface AttachmentRef {
   id: string
-  role: 'user' | 'assistant' | 'system'
-  content: string
-  run_id?: string | null
-  created_at: string
-  // Intermediate supervisor-loop steps (assistant messages only; not persisted).
-  steps?: AgentStep[]
+  filename: string
+  content_type: string
 }
 
-// Supervisor execution mode chosen in the composer; sent with each message.
-export type ChatMode = 'auto' | 'agent' | 'chat'
-
-export interface SessionDetail extends Session {
-  messages: Message[]
-}
-
-// ── Async tasks ───────────────────────────────────────────────────
-export type TaskStatus =
-  | 'pending'
-  | 'started'
-  | 'progress'
-  | 'success'
-  | 'failure'
-  | 'revoked'
-
-export interface Task {
+export interface ToolCallPayload {
   id: string
-  type: string
-  label: string | null
-  queue: string
-  status: TaskStatus
-  progress: number
-  message: string | null
-  params: Record<string, unknown>
-  result: Record<string, unknown> | null
-  error: string | null
-  session_id: string | null
-  created_at: string
-  updated_at: string
-  started_at: string | null
-  finished_at: string | null
+  name: string
+  arguments: string
 }
 
-export const TASK_TERMINAL: TaskStatus[] = ['success', 'failure', 'revoked']
+export interface TodoItem {
+  content: string
+  status: 'pending' | 'in_progress' | 'completed'
+}
+
+// One entry of a session's log (`seq` is null for live-only deltas).
+export interface SessionEvent {
+  session_id: string
+  seq: number | null
+  run_id: string | null
+  agent_id: string
+  type:
+    | 'user.message'
+    | 'assistant.delta'
+    | 'assistant.message'
+    | 'tool.result'
+    | 'todo.updated'
+    | 'run.started'
+    | 'run.finished'
+    | 'context.compacted'
+    | string
+  payload: Record<string, unknown>
+  created_at: string | null
+}
 
 // ── RAG ───────────────────────────────────────────────────────────
+export type DocumentStatus = 'queued' | 'indexing' | 'ready' | 'failed'
+
 export interface RagDocument {
   id: string
   filename: string
   content_type: string | null
   source: string
   session_id: string | null
+  status: DocumentStatus
+  progress: number
+  error: string | null
   num_chunks: number
   byte_size: number | null
   created_at: string
-}
-
-export interface IngestResponse {
-  document_id: string
-  filename: string
-  num_chunks: number
 }
 
 export interface RagSearchHit {
@@ -101,36 +96,4 @@ export interface RagSearchHit {
 export interface RagSearchResponse {
   query: string
   hits: RagSearchHit[]
-}
-
-// ── MCP servers (local; run by the desktop's main process) ─────────
-export type {
-  BridgeStatus,
-  CustomServerInput,
-  McpServerView,
-  McpState,
-  McpToolView,
-  McpTransport,
-  ServerPatch,
-  WorkspaceInfo,
-} from '../electron/mcp/types'
-
-// Agents the UI can assign MCP servers to (mirrors the agent/skill catalog).
-export const KNOWN_AGENTS = ['code', 'rag', 'summarizer', 'vision', 'web'] as const
-
-// ── Streaming events (unified schema, switched on `type`) ───────────────────
-export type EventType =
-  | 'token'
-  | 'agent_step'
-  | 'tool_call'
-  | 'tool_result'
-  | 'task_progress'
-  | 'error'
-  | 'done'
-
-export interface StreamEvent {
-  id: string
-  type: EventType
-  run_id: string
-  data: Record<string, unknown>
 }

@@ -48,7 +48,7 @@ def test_base_url_drops_trailing_slash() -> None:
 def test_disabled_by_default_and_setup_is_a_noop() -> None:
     settings = _settings()
     assert settings.otel_enabled is False
-    assert setup_telemetry("agentide-test", settings=settings) is False
+    assert setup_telemetry("agentharness-test", settings=settings) is False
 
 
 def test_sampler_drops_only_parentless_client_spans() -> None:

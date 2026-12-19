@@ -1,26 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 
-import type { UseChat } from '../hooks/useChat'
-import { getTask, uploadDocumentAsync, uploadImage } from '../lib/api'
-import { fileToDataUri, withImageRefs, type Attachment } from '../lib/images'
-import type { Task } from '../types'
-import { TASK_TERMINAL } from '../types'
+import type { UseSession } from '../hooks/useSession'
+import { listDocuments, uploadAttachment, uploadDocument } from '../lib/api'
+import { fileToDataUri, type Attachment } from '../lib/images'
+import type { RagDocument } from '../types'
 import Dropdown from './Dropdown'
-import MessageContent from './MessageContent'
-import Toggle from './Toggle'
+import { AssistantMessage, RunNote, UserMessage } from './MessageContent'
 
 const IMAGE_ACCEPT = 'image/png,image/jpeg,image/gif,image/webp,image/bmp'
 const DOC_ACCEPT =
   '.txt,.md,.markdown,.pdf,.py,.js,.ts,.tsx,.json,.csv,.rst,.html,text/*,application/pdf'
-
-// Composer "thinking" mode. On → multi-agent ("agent"); off → plain chat for a
-// fast response (no "auto"). Persisted so the choice survives reloads.
-const THINKING_KEY = 'agentide.thinking'
-
-function loadThinking(): boolean {
-  // Default on (agent mode); only an explicit opt-out disables it.
-  return localStorage.getItem(THINKING_KEY) !== '0'
-}
 
 // A local-only unique id for an attachment chip (React key + in-place update).
 // Not `crypto.randomUUID()` — that needs a secure context the renderer may lack.
@@ -32,7 +21,7 @@ function newLocalId(): string {
 
 interface Props {
   sessionId: string | null
-  chat: UseChat
+  session: UseSession
   // Called when an upload finishes indexing, so the Sources panel can refresh.
   onIndexed?: () => void
   // Called when a citation in an answer is clicked (filename of the source).
@@ -45,25 +34,25 @@ type UploadState =
   | { kind: 'done'; filename: string; chunks: number }
   | { kind: 'error'; message: string }
 
-// Poll a task to completion, reporting each tick. The first index also downloads
-// the embedding model, so allow a generous timeout.
-async function pollTask(id: string, onTick: (t: Task) => void): Promise<Task> {
+// Poll the document list until the runner finishes indexing ``id``. The first
+// index also downloads the embedding model, so allow a generous timeout.
+async function pollDocument(id: string, onTick: (d: RagDocument) => void): Promise<RagDocument> {
   const deadline = Date.now() + 300_000
   for (;;) {
-    const task = await getTask(id)
-    onTick(task)
-    if (TASK_TERMINAL.includes(task.status)) return task
+    const doc = (await listDocuments()).find((d) => d.id === id)
+    if (!doc) throw new Error('Document was deleted')
+    onTick(doc)
+    if (doc.status === 'ready' || doc.status === 'failed') return doc
     if (Date.now() > deadline) throw new Error('Indexing timed out')
     await new Promise((r) => setTimeout(r, 1200))
   }
 }
 
-export default function ChatPanel({ sessionId, chat, onIndexed, onOpenSource }: Props): JSX.Element {
-  const { messages, status, connected, send } = chat
+export default function ChatPanel({ sessionId, session, onIndexed, onOpenSource }: Props): JSX.Element {
+  const { view, running, error, send, stop } = session
   const [input, setInput] = useState('')
-  const [thinking, setThinking] = useState<boolean>(loadThinking)
+  const [sending, setSending] = useState(false)
   const [upload, setUpload] = useState<UploadState>({ kind: 'idle' })
-  // Images attached to the next message (sent inline to the vision agent).
   const [attachments, setAttachments] = useState<Attachment[]>([])
   const scrollRef = useRef<HTMLDivElement>(null)
   const docRef = useRef<HTMLInputElement>(null)
@@ -72,19 +61,10 @@ export default function ChatPanel({ sessionId, chat, onIndexed, onOpenSource }: 
   // The composer's height at rows={2}, captured once on first measure. The
   // textarea auto-grows up to 4× this, then scrolls.
   const baseComposerHeightRef = useRef<number | null>(null)
-  // Whether to keep the view pinned to the bottom as new tokens stream in. Stays
-  // true while the user sits at the bottom; flips off the moment they scroll up,
-  // and back on when they scroll back down. A ref (not state) so updating it
-  // during a scroll event doesn't trigger a re-render.
+  // Keep the view pinned to the bottom while the user sits there; let go the
+  // moment they scroll up. A ref so a scroll event doesn't re-render.
   const stickToBottomRef = useRef(true)
 
-  // Persist the thinking choice across reloads.
-  useEffect(() => {
-    localStorage.setItem(THINKING_KEY, thinking ? '1' : '0')
-  }, [thinking])
-
-  // Grow the composer to fit its content, capped at 4× the base height; past
-  // that it scrolls. Driven off `input`, so clearing it on send resets the size.
   useEffect(() => {
     const el = textareaRef.current
     if (!el) return
@@ -93,57 +73,58 @@ export default function ChatPanel({ sessionId, chat, onIndexed, onOpenSource }: 
     el.style.height = 'auto'
     const style = getComputedStyle(el)
     const borderY = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth)
-    const needed = el.scrollHeight + borderY // border-box height to show all content
+    const needed = el.scrollHeight + borderY
     const max = base * 4
     el.style.height = `${Math.min(Math.max(needed, base), max)}px`
     el.style.overflowY = needed > max ? 'auto' : 'hidden'
   }, [input])
 
-  // Keep the latest message in view as tokens stream in — but only while the user
-  // is parked at the bottom. If they've scrolled up to read, leave them be.
   useEffect(() => {
     if (!stickToBottomRef.current) return
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight })
-  }, [messages])
+  }, [view.items])
 
-  // Track whether the user is at the bottom. Treat "within a few px" as the
-  // bottom so the auto-scroll's own rounding doesn't read as a manual scroll-up.
   const onScroll = (e: React.UIEvent<HTMLDivElement>): void => {
     const el = e.currentTarget
     stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24
   }
 
   const uploadingAttachments = attachments.some((a) => a.status === 'uploading')
+  const canSend =
+    !sending &&
+    !uploadingAttachments &&
+    !attachments.some((a) => a.status === 'error') &&
+    (input.trim().length > 0 || attachments.length > 0)
 
-  const submit = (): void => {
-    // An image alone (no typed prompt) is a valid vision request.
-    if (!input.trim() && attachments.length === 0) return
-    if (!connected || status === 'streaming') return
-    // Attachments upload the moment they're added; don't send until they settle.
-    if (uploadingAttachments) return
-    if (attachments.some((a) => a.status === 'error')) return // chips show the error
-
-    // Embed each successfully-uploaded image's `<Image at db.images.{id}>` ref.
-    const refs = attachments.flatMap((a) => (a.ref ? [a.ref] : []))
-    send(withImageRefs(input, refs), thinking ? 'agent' : 'chat')
-    setInput('')
-    setAttachments([])
+  // Sending while the agent works is allowed: the message steers the run.
+  const submit = async (): Promise<void> => {
+    if (!canSend) return
+    const ids = attachments.flatMap((a) => (a.id ? [a.id] : []))
+    const text = input
+    setSending(true)
+    try {
+      await send(text, ids)
+      setInput('')
+      setAttachments([])
+      stickToBottomRef.current = true
+    } catch {
+      /* error shown below the composer; keep the draft */
+    } finally {
+      setSending(false)
+    }
   }
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>): void => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
-      submit()
+      void submit()
     }
   }
 
-  // Update one attachment in place once its async upload resolves.
   const patchAttachment = (localId: string, patch: Partial<Attachment>): void => {
     setAttachments((prev) => prev.map((a) => (a.localId === localId ? { ...a, ...patch } : a)))
   }
 
-  // Turn image files (from paste, the file picker, or drop) into attachments, then
-  // upload each to POST /images immediately so the chip can confirm it landed.
   const addImageFiles = async (files: Iterable<File>): Promise<void> => {
     const imgs = [...files].filter((f) => f.type.startsWith('image/'))
     const next: Attachment[] = await Promise.all(
@@ -157,10 +138,9 @@ export default function ChatPanel({ sessionId, chat, onIndexed, onOpenSource }: 
     )
     if (next.length === 0) return
     setAttachments((prev) => [...prev, ...next])
-    // Fire the uploads; reflect success (ref) or failure on each chip.
     for (const a of next) {
-      void uploadImage(a.file, sessionId)
-        .then((res) => patchAttachment(a.localId, { status: 'done', ref: res.ref }))
+      void uploadAttachment(a.file, sessionId)
+        .then((res) => patchAttachment(a.localId, { status: 'done', id: res.id }))
         .catch((err) =>
           patchAttachment(a.localId, {
             status: 'error',
@@ -175,17 +155,15 @@ export default function ChatPanel({ sessionId, chat, onIndexed, onOpenSource }: 
       .filter((it) => it.kind === 'file' && it.type.startsWith('image/'))
       .map((it) => it.getAsFile())
       .filter((f): f is File => f !== null)
-    if (files.length === 0) return // let normal text paste through
+    if (files.length === 0) return
     e.preventDefault()
     void addImageFiles(files)
   }
 
   const onImageSelected = (e: React.ChangeEvent<HTMLInputElement>): void => {
-    // Copy the files out FIRST: `e.target.files` is a live FileList, and resetting
-    // `value` (to allow re-selecting the same file) empties it — so reading it
-    // after the reset would yield nothing.
+    // Copy the files out first: resetting `value` empties the live FileList.
     const files = e.target.files ? [...e.target.files] : []
-    e.target.value = '' // allow re-selecting the same file
+    e.target.value = ''
     if (files.length) void addImageFiles(files)
   }
 
@@ -195,25 +173,19 @@ export default function ChatPanel({ sessionId, chat, onIndexed, onOpenSource }: 
 
   const onFileSelected = async (e: React.ChangeEvent<HTMLInputElement>): Promise<void> => {
     const file = e.target.files?.[0]
-    e.target.value = '' // allow re-selecting the same file
+    e.target.value = ''
     if (!file) return
     setUpload({ kind: 'indexing', filename: file.name, progress: 0, message: 'Queued' })
     try {
-      const task = await uploadDocumentAsync(file, sessionId)
-      const final = await pollTask(task.id, (t) =>
-        setUpload({
-          kind: 'indexing',
-          filename: file.name,
-          progress: t.progress,
-          message: t.message ?? t.status,
-        }),
+      const doc = await uploadDocument(file, sessionId)
+      const final = await pollDocument(doc.id, (d) =>
+        setUpload({ kind: 'indexing', filename: file.name, progress: d.progress, message: d.status }),
       )
-      if (final.status === 'success') {
-        const chunks = Number(final.result?.num_chunks ?? 0)
-        setUpload({ kind: 'done', filename: file.name, chunks })
+      if (final.status === 'ready') {
+        setUpload({ kind: 'done', filename: file.name, chunks: final.num_chunks })
         onIndexed?.()
       } else {
-        setUpload({ kind: 'error', message: final.error ?? `Indexing ${final.status}` })
+        setUpload({ kind: 'error', message: final.error ?? 'Indexing failed' })
       }
     } catch (err) {
       setUpload({ kind: 'error', message: err instanceof Error ? err.message : 'Upload failed' })
@@ -223,29 +195,49 @@ export default function ChatPanel({ sessionId, chat, onIndexed, onOpenSource }: 
   if (!sessionId) {
     return (
       <section className="chat empty-state">
-        <p>Select a conversation or start a new chat.</p>
+        <p>Select a session or start a new one.</p>
       </section>
     )
   }
 
   const uploading = upload.kind === 'indexing'
+  const todos = view.todos
+  const lastItem = view.items[view.items.length - 1]
+  const waiting = running && (lastItem === undefined || lastItem.kind === 'user')
 
   return (
     <section className="chat">
       <div className="messages" ref={scrollRef} onScroll={onScroll}>
-        {messages.map((m) => (
-          <div key={m.id} className={`message ${m.role}`}>
-            <div className="message-role">{m.role}</div>
-            <div className="message-content">
-              <MessageContent
-                message={m}
-                streaming={status === 'streaming'}
-                onOpenSource={onOpenSource}
-              />
+        {view.items.map((item) => {
+          if (item.kind === 'run') return <RunNote key={item.key} item={item} />
+          return (
+            <div key={item.key} className={`message ${item.kind}`}>
+              <div className="message-role">{item.kind}</div>
+              <div className="message-content">
+                {item.kind === 'user' ? (
+                  <UserMessage item={item} />
+                ) : (
+                  <AssistantMessage item={item} onOpenSource={onOpenSource} />
+                )}
+              </div>
             </div>
-          </div>
-        ))}
+          )
+        })}
+        {waiting && <div className="run-working">Working…</div>}
       </div>
+
+      {todos.length > 0 && (
+        <div className="todo-panel">
+          {todos.map((t, i) => (
+            <div key={i} className={`todo ${t.status}`}>
+              <span className="todo-mark" aria-hidden>
+                {t.status === 'completed' ? '☑' : t.status === 'in_progress' ? '▶' : '☐'}
+              </span>
+              {t.content}
+            </div>
+          ))}
+        </div>
+      )}
 
       {upload.kind !== 'idle' && (
         <div className={`upload-status ${upload.kind}`}>
@@ -264,13 +256,7 @@ export default function ChatPanel({ sessionId, chat, onIndexed, onOpenSource }: 
       )}
 
       <div className="composer">
-        <input
-          ref={docRef}
-          type="file"
-          accept={DOC_ACCEPT}
-          style={{ display: 'none' }}
-          onChange={onFileSelected}
-        />
+        <input ref={docRef} type="file" accept={DOC_ACCEPT} style={{ display: 'none' }} onChange={onFileSelected} />
         <input
           ref={imageRef}
           type="file"
@@ -305,40 +291,6 @@ export default function ChatPanel({ sessionId, chat, onIndexed, onOpenSource }: 
           </div>
         )}
         <div className="composer-inner">
-          <Dropdown
-            className="thinking-dropdown"
-            menuClassName="thinking-menu"
-            menuRole="dialog"
-            menuLabel="Response mode"
-            trigger={({ open, toggle }) => (
-              <button
-                type="button"
-                className={`thinking-chip${thinking ? ' on' : ''}`}
-                onClick={toggle}
-                title="Response mode — thinking (multi-agent) or fast chat"
-                aria-haspopup="dialog"
-                aria-expanded={open}
-              >
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                  strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" />
-                </svg>
-                <span className="thinking-chip-label">{thinking ? 'Thinking' : 'Fast'}</span>
-              </button>
-            )}
-          >
-            <div className="thinking-row">
-              <div className="thinking-row-text">
-                <span className="thinking-row-title">Thinking</span>
-                <span className="thinking-row-hint">
-                  {thinking
-                    ? 'Multi-agent — uses specialists'
-                    : 'Plain chat — fast response'}
-                </span>
-              </div>
-              <Toggle checked={thinking} onChange={setThinking} label="Toggle thinking mode" />
-            </div>
-          </Dropdown>
           <Dropdown
             className="attach"
             menuClassName="attach-menu"
@@ -376,7 +328,7 @@ export default function ChatPanel({ sessionId, chat, onIndexed, onOpenSource }: 
                   }}
                 >
                   Attach image
-                  <span className="attach-menu-hint">for the vision agent — analyse / OCR</span>
+                  <span className="attach-menu-hint">the agent can look at it</span>
                 </button>
                 <button
                   type="button"
@@ -387,7 +339,7 @@ export default function ChatPanel({ sessionId, chat, onIndexed, onOpenSource }: 
                   }}
                 >
                   Upload document
-                  <span className="attach-menu-hint">index into the knowledge base (RAG)</span>
+                  <span className="attach-menu-hint">index into the project's knowledge base</span>
                 </button>
               </>
             )}
@@ -398,22 +350,23 @@ export default function ChatPanel({ sessionId, chat, onIndexed, onOpenSource }: 
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={onKeyDown}
             onPaste={onPaste}
-            placeholder={connected ? 'Send a message…  (Enter to send, Shift+Enter for newline)' : 'Connecting…'}
-            rows={2}
-            disabled={!connected}
-          />
-          <button
-            onClick={() => submit()}
-            disabled={
-              !connected ||
-              status === 'streaming' ||
-              uploadingAttachments ||
-              (!input.trim() && attachments.length === 0)
+            placeholder={
+              running
+                ? 'Agent is working — a message now steers it'
+                : 'Send a message…  (Enter to send, Shift+Enter for newline)'
             }
-          >
-            {status === 'streaming' ? '…' : 'Send'}
+            rows={2}
+          />
+          {running && (
+            <button className="stop-button" onClick={() => void stop()} title="Stop the agent">
+              Stop
+            </button>
+          )}
+          <button onClick={() => void submit()} disabled={!canSend}>
+            {sending ? '…' : 'Send'}
           </button>
         </div>
+        {error && <div className="composer-error">⚠ {error}</div>}
       </div>
     </section>
   )

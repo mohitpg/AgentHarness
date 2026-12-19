@@ -1,31 +1,17 @@
-"""agentide-schemas: shared Pydantic models used across all services.
-
-A2A types (AgentCard, AgentSkill, …) come from the `a2a-sdk` package directly —
-import them from `a2a.types`, not from here.
-"""
+"""agentharness-schemas: the session event wire contract shared by api, runner and harness."""
 
 from schemas.events import (
-    AgentStepEvent,
-    Channel,
-    DoneEvent,
-    ErrorEvent,
+    EPHEMERAL_TYPES,
     EventType,
-    StreamEvent,
-    TaskProgressEvent,
-    TokenEvent,
-    ToolCallEvent,
-    ToolResultEvent,
+    SessionEvent,
+    cancel_channel,
+    session_channel,
 )
 
 __all__ = [
-    "AgentStepEvent",
-    "Channel",
-    "DoneEvent",
-    "ErrorEvent",
+    "EPHEMERAL_TYPES",
     "EventType",
-    "StreamEvent",
-    "TaskProgressEvent",
-    "TokenEvent",
-    "ToolCallEvent",
-    "ToolResultEvent",
+    "SessionEvent",
+    "cancel_channel",
+    "session_channel",
 ]

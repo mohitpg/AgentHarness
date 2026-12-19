@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.config import get_settings
 from api.db.session import get_db
 from api.deps import get_current_user
-from api.models.user import User
+from api.models import User
 from api.schemas.auth import (
     AuthConfig,
     GoogleLoginRequest,

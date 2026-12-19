@@ -17,7 +17,7 @@ export interface UseProjects {
 
 // Remember the last project per user (a per-device convenience; the server
 // doesn't need it). Storage can be unavailable, so every access is guarded.
-const storageKey = (userId: string): string => `agentide.activeProject.${userId}`
+const storageKey = (userId: string): string => `agentharness.activeProject.${userId}`
 
 function remembered(userId: string): string | null {
   try {

@@ -1,5 +1,5 @@
 """
-agentide-rag: RAG pipeline utilities.
+agentharness-rag: RAG pipeline utilities.
 
 Public surface:
   RagConfig                     — chunking / embedding / retrieval knobs

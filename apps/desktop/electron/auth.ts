@@ -18,9 +18,9 @@ import http from 'node:http'
 import path from 'node:path'
 
 // The backend, baked in at build time (vite.config.ts). An unpackaged (dev) app
-// can point elsewhere with AGENTIDE_API_URL; installers always use their own.
+// can point elsewhere with AGENTHARNESS_API_URL; installers always use their own.
 export const API_BASE: string =
-  (!app.isPackaged && process.env['AGENTIDE_API_URL']) || __AGENTIDE_API_URL__
+  (!app.isPackaged && process.env['AGENTHARNESS_API_URL']) || __AGENTHARNESS_API_URL__
 const LOGIN_TIMEOUT_MS = 5 * 60 * 1000
 
 export interface AuthUser {
@@ -98,9 +98,9 @@ async function errorDetail(res: Response): Promise<string> {
 const b64url = (buf: Buffer): string => buf.toString('base64url')
 
 const DONE_PAGE = (ok: boolean, msg: string): string =>
-  `<!doctype html><meta charset="utf-8"><title>AgentIDE</title>
+  `<!doctype html><meta charset="utf-8"><title>AgentHarness</title>
 <body style="font-family:system-ui;background:#0f0f0f;color:#e5e5e5;display:grid;place-items:center;height:100vh;margin:0">
-<div style="text-align:center"><h2>${ok ? 'Signed in to AgentIDE' : 'Sign-in failed'}</h2>
+<div style="text-align:center"><h2>${ok ? 'Signed in to AgentHarness' : 'Sign-in failed'}</h2>
 <p style="color:#999">${msg}</p></div></body>`
 
 // Start a loopback server, hand its redirect URI to `open`, and resolve with the

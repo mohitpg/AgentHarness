@@ -4,7 +4,7 @@ pgvector storage + hybrid retrieval.
 `packages/rag` stays decoupled from `apps/api`: the store never imports ORM
 models or app settings — it runs parameterised SQL against an injected
 `AsyncSession`, and the table schema is owned by an Alembic migration in the API
-(`0005_create_rag_tables`). Two tables back it:
+(`0001_initial` in packages/store). Two tables back it:
 
   rag_documents  — one row per uploaded document (metadata + chunk count)
   rag_chunks     — one row per chunk: content, `embedding vector(384)` (HNSW,
@@ -145,6 +145,66 @@ class VectorStore:
         )
         return doc_id
 
+    async def create_pending(
+        self,
+        session: AsyncSession,
+        *,
+        scope: RagScope,
+        filename: str,
+        content_type: str | None,
+        session_id: uuid.UUID | None,
+        byte_size: int,
+        source: str = "upload",
+    ) -> uuid.UUID:
+        """Insert a `queued` document row for the runner to index later."""
+        doc_id = uuid.uuid4()
+        await session.execute(
+            text(
+                """
+                INSERT INTO rag_documents
+                    (id, user_id, project_id, filename, content_type, source,
+                     session_id, byte_size, status, progress)
+                VALUES
+                    (:id, :scope_user, :scope_project, :filename, :content_type,
+                     :source, :session_id, :byte_size, 'queued', 0)
+                """
+            ),
+            {
+                "id": doc_id,
+                **_scope_params(scope),
+                "filename": filename,
+                "content_type": content_type,
+                "source": source,
+                "session_id": session_id,
+                "byte_size": byte_size,
+            },
+        )
+        return doc_id
+
+    async def set_status(
+        self,
+        session: AsyncSession,
+        document_id: uuid.UUID,
+        status: str,
+        *,
+        progress: int | None = None,
+        error: str | None = None,
+    ) -> None:
+        """Move a document through queued → indexing → ready | failed."""
+        await session.execute(
+            text(
+                """
+                UPDATE rag_documents
+                SET status = :status,
+                    progress = COALESCE(:progress, progress),
+                    error = :error,
+                    updated_at = now()
+                WHERE id = :id
+                """
+            ),
+            {"id": document_id, "status": status, "progress": progress, "error": error},
+        )
+
     async def add_chunks(
         self,
         session: AsyncSession,
@@ -176,7 +236,10 @@ class VectorStore:
             ],
         )
         await session.execute(
-            text("UPDATE rag_documents SET num_chunks = :n WHERE id = :id"),
+            text(
+                "UPDATE rag_documents SET num_chunks = :n, status = 'ready', progress = 100, "
+                "error = NULL, updated_at = now() WHERE id = :id"
+            ),
             {"n": len(chunks), "id": document_id},
         )
 
@@ -184,8 +247,8 @@ class VectorStore:
         result = await session.execute(
             text(
                 f"""
-                SELECT id, filename, content_type, source, session_id,
-                       num_chunks, byte_size, created_at
+                SELECT id, filename, content_type, source, session_id, status,
+                       progress, error, num_chunks, byte_size, created_at
                 FROM rag_documents d
                 WHERE {_SCOPE_SQL}
                 ORDER BY created_at DESC

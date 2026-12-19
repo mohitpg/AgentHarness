@@ -22,8 +22,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.config import Settings, get_settings
-from api.models.refresh_token import RefreshToken
-from api.models.user import User
+from api.models import RefreshToken, User
 
 _ACCESS = "access"
 

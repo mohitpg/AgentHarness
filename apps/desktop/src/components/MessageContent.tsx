@@ -1,49 +1,20 @@
 import { useEffect, useState } from 'react'
 
-import { fetchImage } from '../lib/api'
+import { fetchAttachment } from '../lib/api'
 import { parseAnswer } from '../lib/citations'
-import { splitImageRefs } from '../lib/images'
-import type { AgentStep, Message } from '../types'
+import { runNoteText, type AssistantItem, type RunNoteItem, type ToolItem, type UserItem } from '../lib/session'
+import type { AttachmentRef } from '../types'
 import Markdown from './Markdown'
 
-interface Props {
-  message: Message
-  streaming: boolean
-  onOpenSource?: (filename: string) => void
-}
-
-// One intermediate specialist step, collapsed by default. While the step is still
-// running it shows a live dot; click the header to reveal its streamed output.
-function ThinkingStep({ step }: { step: AgentStep }): JSX.Element {
-  const [open, setOpen] = useState(false)
-  const label = step.skill ? `${step.agent} · ${step.skill}` : step.agent
-  return (
-    <div className={`thinking ${step.done ? 'done' : 'active'}`}>
-      <button className="thinking-head" onClick={() => setOpen((o) => !o)}>
-        <span className="thinking-chevron">{open ? '▾' : '▸'}</span>
-        <span className="thinking-label">Thinking — {label}</span>
-        {step.done ? (
-          <span className="thinking-check" aria-hidden>
-            ✓
-          </span>
-        ) : (
-          <span className="thinking-dot" aria-hidden />
-        )}
-      </button>
-      {open && <div className="thinking-body">{step.content || '…'}</div>}
-    </div>
-  )
-}
-
-// A stored image, fetched with the bearer token (a bare <img src> can't send it)
-// and shown through an object URL that's released on unmount.
-function StoredImage({ id, alt }: { id: string; alt: string }): JSX.Element {
+// An attached image, fetched with the bearer token (a bare <img src> can't send
+// it) and shown through an object URL that's released on unmount.
+function StoredImage({ attachment }: { attachment: AttachmentRef }): JSX.Element {
   const [src, setSrc] = useState<string | null>(null)
 
   useEffect(() => {
     let url: string | null = null
     let cancelled = false
-    fetchImage(id)
+    fetchAttachment(attachment.id)
       .then((blob) => {
         if (cancelled) return
         url = URL.createObjectURL(blob)
@@ -56,58 +27,116 @@ function StoredImage({ id, alt }: { id: string; alt: string }): JSX.Element {
       cancelled = true
       if (url) URL.revokeObjectURL(url)
     }
-  }, [id])
+  }, [attachment.id])
 
   return src ? (
-    <img className="message-image" src={src} alt={alt} />
+    <img className="message-image" src={src} alt={attachment.filename} />
   ) : (
-    <span className="message-image message-image-pending" aria-label={alt} />
+    <span className="message-image message-image-pending" aria-label={attachment.filename} />
   )
 }
 
-export default function MessageContent({ message, streaming, onOpenSource }: Props): JSX.Element {
-  const caret = streaming && message.role === 'assistant'
-
-  if (message.role !== 'assistant') {
-    // A user turn may carry attached images as `<Image at db.images.{id}>`
-    // references — render each as a thumbnail (served by GET /images/{id})
-    // rather than showing the raw reference token in the bubble.
-    const { ids, text } = splitImageRefs(message.content)
-    if (ids.length === 0) return <>{message.content}</>
-    return (
-      <>
-        {text && <span className="message-text">{text}</span>}
+export function UserMessage({ item }: { item: UserItem }): JSX.Element {
+  const images = item.attachments.filter((a) => a.content_type.startsWith('image/'))
+  const files = item.attachments.filter((a) => !a.content_type.startsWith('image/'))
+  return (
+    <>
+      {item.content && <span className="message-text">{item.content}</span>}
+      {images.length > 0 && (
         <div className="message-images">
-          {ids.map((id, i) => (
-            <StoredImage key={id} id={id} alt={`attachment ${i + 1}`} />
+          {images.map((a) => (
+            <StoredImage key={a.id} attachment={a} />
           ))}
         </div>
-      </>
-    )
+      )}
+      {files.map((a) => (
+        <span key={a.id} className="message-file">📄 {a.filename}</span>
+      ))}
+    </>
+  )
+}
+
+function prettyArgs(raw: string): string {
+  try {
+    return JSON.stringify(JSON.parse(raw), null, 2)
+  } catch {
+    return raw
   }
+}
 
-  const steps = message.steps ?? []
-  const stepsNode =
-    steps.length > 0 ? (
-      <div className="thinking-steps">
-        {steps.map((s, i) => (
-          <ThinkingStep key={i} step={s} />
-        ))}
-      </div>
-    ) : null
+// One-line summary of a call, e.g. web_search "rust async traits".
+function callSummary(tool: ToolItem): string {
+  try {
+    const args = JSON.parse(tool.arguments) as Record<string, unknown>
+    const first = Object.values(args).find((v) => typeof v === 'string') as string | undefined
+    if (first) return first.length > 80 ? `${first.slice(0, 80)}…` : first
+  } catch {
+    /* fall through */
+  }
+  return ''
+}
 
-  const { body, sources } = parseAnswer(message.content)
+export function ToolCard({ tool }: { tool: ToolItem }): JSX.Element {
+  const [open, setOpen] = useState(false)
+  const icon = tool.status === 'running' ? '⏳' : tool.status === 'error' ? '✕' : '✓'
+  const summary = callSummary(tool)
+  return (
+    <div className={`tool-card ${tool.status}`}>
+      <button className="tool-head" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        <span className="tool-icon" aria-hidden>
+          {icon}
+        </span>
+        <span className="tool-name">{tool.name}</span>
+        {summary && <span className="tool-summary">{summary}</span>}
+        <span className="tool-chevron">{open ? '▾' : '▸'}</span>
+      </button>
+      {open && (
+        <div className="tool-detail">
+          <div className="tool-section-label">input</div>
+          <pre>{prettyArgs(tool.arguments)}</pre>
+          {tool.output !== undefined && (
+            <>
+              <div className="tool-section-label">{tool.status === 'error' ? 'error' : 'output'}</div>
+              <pre className={tool.status === 'error' ? 'tool-error' : undefined}>{tool.output}</pre>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
 
-  // Show the typing caret only while the final answer itself is still empty and
-  // no step is carrying the work (avoids a stray caret under the Thinking blocks).
-  // Once content arrives, render it as markdown (plain text degrades gracefully).
-  const bodyNode = !message.content ? (
-    <>{caret && !stepsNode ? '▍' : ''}</>
-  ) : (
+function Reasoning({ text, live }: { text: string; live: boolean }): JSX.Element {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className={`thinking ${live ? 'active' : 'done'}`}>
+      <button className="thinking-head" onClick={() => setOpen((o) => !o)}>
+        <span className="thinking-chevron">{open ? '▾' : '▸'}</span>
+        <span className="thinking-label">Thinking</span>
+        {live ? <span className="thinking-dot" aria-hidden /> : null}
+      </button>
+      {open && <div className="thinking-body">{text}</div>}
+    </div>
+  )
+}
+
+interface AssistantProps {
+  item: AssistantItem
+  onOpenSource?: (filename: string) => void
+}
+
+export function AssistantMessage({ item, onOpenSource }: AssistantProps): JSX.Element {
+  const { body, sources } = parseAnswer(item.content)
+  return (
     <>
-      <div className="message-md">
-        <Markdown content={body} streaming={caret} sources={sources} onOpenSource={onOpenSource} />
-      </div>
+      {item.reasoning && <Reasoning text={item.reasoning} live={item.streaming && !item.content} />}
+      {item.content ? (
+        <div className="message-md">
+          <Markdown content={body} streaming={item.streaming} sources={sources} onOpenSource={onOpenSource} />
+        </div>
+      ) : (
+        item.streaming && !item.reasoning && <span className="caret">▍</span>
+      )}
       {sources.length > 0 && (
         <div className="citations">
           {sources.map((s) => (
@@ -124,13 +153,17 @@ export default function MessageContent({ message, streaming, onOpenSource }: Pro
           ))}
         </div>
       )}
+      {item.tools.length > 0 && (
+        <div className="tool-list">
+          {item.tools.map((t) => (
+            <ToolCard key={t.callId} tool={t} />
+          ))}
+        </div>
+      )}
     </>
   )
+}
 
-  return (
-    <>
-      {stepsNode}
-      {bodyNode}
-    </>
-  )
+export function RunNote({ item }: { item: RunNoteItem }): JSX.Element {
+  return <div className={`run-note ${item.status}`}>{runNoteText(item)}</div>
 }

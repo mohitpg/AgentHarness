@@ -1,5 +1,5 @@
 [project]
-name = "agentide-rag"
+name = "agentharness-rag"
 version = "0.1.0"
 description = "RAG utilities: chunking, embeddings, pgvector retrieval, reranking"
 requires-python = ">=3.12"
@@ -8,11 +8,9 @@ dependencies = [
     "asyncpg>=0.30",
     "pgvector>=0.3",
     "tiktoken>=0.8",
-    "fastembed>=0.4",            # local ONNX embeddings (BGE-small)
-    "sentence-transformers>=3.0", # cross-encoder reranker
-    "torch",                     # via sentence-transformers; direct so the root CPU-only source applies
+    "fastembed>=0.5",            # local ONNX embeddings (BGE-small) + cross-encoder reranker
     "pypdf>=5.0",                # PDF text extraction
-    "agentide-schemas",
+    "agentharness-schemas",
     "opentelemetry-api>=1.45",   # pipeline-stage spans (no-op unless the host exports)
 ]
 
@@ -30,4 +28,4 @@ build-backend = "hatchling.build"
 packages = ["src/rag"]
 
 [tool.uv.sources]
-agentide-schemas = { workspace = true }
+agentharness-schemas = { workspace = true }

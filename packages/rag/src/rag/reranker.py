@@ -1,7 +1,8 @@
 """
-Cross-encoder reranking via sentence-transformers.
-Like the embedder, the model is heavy and CPU-bound, so instances are cached per
-model name and reused; call `rerank` inside a thread from async code.
+Cross-encoder reranking via fastembed (the same MiniLM cross-encoder, on ONNX,
+so no torch). Like the embedder, the model is heavy and CPU-bound, so instances
+are cached per model name and reused; call `rerank` inside a thread from async
+code.
 """
 
 from __future__ import annotations
@@ -18,28 +19,29 @@ class Reranker(Protocol):
         ...
 
 
+DEFAULT_RERANKER_MODEL = "Xenova/ms-marco-MiniLM-L-6-v2"
+
+
 class CrossEncoderReranker:
-    """Default reranker backed by a sentence-transformers `CrossEncoder`."""
+    """Default reranker backed by a fastembed `TextCrossEncoder`."""
 
-    def __init__(self, model_name: str = "cross-encoder/ms-marco-MiniLM-L-6-v2") -> None:
-        from sentence_transformers import CrossEncoder
+    def __init__(self, model_name: str = DEFAULT_RERANKER_MODEL) -> None:
+        from fastembed.rerank.cross_encoder import TextCrossEncoder
 
-        self._model = CrossEncoder(model_name)
+        self._model = TextCrossEncoder(model_name=model_name)
         self._model_name = model_name
 
     def rerank(self, query: str, documents: list[str]) -> list[float]:
         if not documents:
             return []
-        pairs = [(query, doc) for doc in documents]
-        scores = self._model.predict(pairs)
-        return [float(s) for s in scores]
+        return [float(s) for s in self._model.rerank(query, documents)]
 
 
 _lock = threading.Lock()
 _cache: dict[str, CrossEncoderReranker] = {}
 
 
-def get_reranker(model_name: str = "cross-encoder/ms-marco-MiniLM-L-6-v2") -> CrossEncoderReranker:
+def get_reranker(model_name: str = DEFAULT_RERANKER_MODEL) -> CrossEncoderReranker:
     """Return a process-wide cached reranker for `model_name` (thread-safe)."""
     with _lock:
         reranker = _cache.get(model_name)

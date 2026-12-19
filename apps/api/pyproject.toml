@@ -1,26 +1,21 @@
 [project]
-name = "agentide-api"
+name = "agentharness-api"
 version = "0.1.0"
-description = "AgentIDE API Gateway – FastAPI, auth, routing, streaming"
+description = "AgentHarness API – auth, projects, sessions, the event stream"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.32",
     "pydantic-settings>=2.6",
     "sqlalchemy[asyncio]>=2.0",
-    "alembic>=1.14",
     "asyncpg>=0.30",
     "redis[hiredis]>=5.2",
-    "celery[redis]>=5.4",               # gateway-side task dispatch (send_task / revoke)
     "python-jose[cryptography]>=3.3",   # JWT
-    "passlib[bcrypt]>=1.7",             # password hashing
-    "langchain-core>=0.3",              # message types for the chat handler
-    "python-multipart>=0.0.12",         # multipart/form-data for RAG file uploads
-    "agentide-schemas",
-    "agentide-orchestrator",
-    "agentide-rag",
-    "agentide-mcp",                     # MCP server registry + live discovery
-    "agentide-telemetry",               # OpenTelemetry → OpenObserve
+    "python-multipart>=0.0.12",         # multipart/form-data uploads
+    "agentharness-schemas",
+    "agentharness-store",
+    "agentharness-rag",
+    "agentharness-telemetry",           # OpenTelemetry → OpenObserve
 ]
 
 [dependency-groups]
@@ -29,8 +24,8 @@ dev = [
     "pytest-asyncio>=0.24",
     "httpx>=0.27",
     "anyio>=4.6",
-    "aiosqlite>=0.20",   # in-memory DB for registry unit tests
-    "fakeredis>=2.26",   # in-memory Redis for the MCP bridge hub tests
+    "aiosqlite>=0.20",   # in-memory DB for router unit tests
+    "fakeredis>=2.26",   # in-memory Redis for the event-stream tests
 ]
 
 [build-system]
@@ -45,8 +40,7 @@ asyncio_mode = "auto"
 testpaths = ["tests"]
 
 [tool.uv.sources]
-agentide-schemas = { workspace = true }
-agentide-orchestrator = { workspace = true }
-agentide-rag = { workspace = true }
-agentide-mcp = { workspace = true }
-agentide-telemetry = { workspace = true }
+agentharness-schemas = { workspace = true }
+agentharness-store = { workspace = true }
+agentharness-rag = { workspace = true }
+agentharness-telemetry = { workspace = true }

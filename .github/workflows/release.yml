@@ -2,7 +2,7 @@ name: Release
 
 # A published GitHub Release (tag vX.Y.Z) ships the images that already ran on
 # dev. The workflow retags sha-<short> as vX.Y.Z, so the digests are the same,
-# and deploys them to agentide-prod (the "production" environment; add
+# and deploys them to agentharness-prod (the "production" environment; add
 # required reviewers there for an approval gate). It then builds the
 # installers for the prod API and attaches them to the release.
 #
@@ -21,7 +21,7 @@ permissions:
   contents: read
 
 env:
-  REGISTRY: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT }}/agentide
+  REGISTRY: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT }}/agentharness
   # Keep in step with the matrix in build-images.yml.
   IMAGES: api workers agent-summarizer agent-code agent-rag agent-vision agent-web
 
@@ -177,7 +177,7 @@ jobs:
     with:
       api-url: ${{ needs.deploy.outputs.api-url }}
       version: ${{ needs.meta.outputs.version }}
-      artifact-prefix: agentide-desktop
+      artifact-prefix: agentharness-desktop
       retention-days: 7
 
   publish-desktop:
@@ -190,7 +190,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          pattern: agentide-desktop-*
+          pattern: agentharness-desktop-*
           path: installers
           merge-multiple: true
 

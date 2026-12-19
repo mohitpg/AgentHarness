@@ -1,7 +1,7 @@
 """
-One-call OpenTelemetry bootstrap for every AgentIDE process.
+One-call OpenTelemetry bootstrap for every AgentHarness process.
 
-`setup_telemetry("agentide-api")` wires all three signals to OpenObserve over
+`setup_telemetry("agentharness-api")` wires all three signals to OpenObserve over
 OTLP/HTTP (protobuf):
 
   traces  → BatchSpanProcessor             → {base}/v1/traces
@@ -48,11 +48,11 @@ _configured = False
 class DropOrphanClientSpans(Sampler):
     """Root sampler: drop client spans that have no parent operation.
 
-    A DB query, Redis command or HTTP call with no surrounding request/task span
-    is background housekeeping — agent heartbeats, `/health` probes, the task
-    hub's pub/sub bookkeeping — and would otherwise flood OpenObserve with
-    one-span traces. Every other root span (requests, chat turns, Celery tasks)
-    is kept, and `ParentBased` keeps all children of a kept root.
+    A DB query, Redis command or HTTP call with no surrounding request/run span
+    is background housekeeping — queue polling, run-lease heartbeats, `/health`
+    probes — and would otherwise flood OpenObserve with one-span traces. Every
+    other root span (requests, runs) is kept, and `ParentBased` keeps all
+    children of a kept root.
     """
 
     def should_sample(
@@ -98,7 +98,7 @@ def setup_telemetry(service_name: str, *, settings: TelemetrySettings | None = N
     resource = Resource.create(
         {
             "service.name": service_name,
-            "service.namespace": "agentide",
+            "service.namespace": "agentharness",
             "deployment.environment.name": settings.app_env,
         }
     )
@@ -158,14 +158,11 @@ def _install_log_handler(provider: LoggerProvider, level_name: str) -> None:
             quiet.setLevel(logging.WARNING)
 
 
-# (library, instrumentor module, instrumentor class). httpx propagates
-# `traceparent` on A2A calls, so agent spans join the turn's trace; Celery does
-# the same through task headers (gateway → worker).
+# (library, instrumentor module, instrumentor class).
 _INSTRUMENTED_LIBRARIES = (
     ("httpx", "opentelemetry.instrumentation.httpx", "HTTPXClientInstrumentor"),
     ("asyncpg", "opentelemetry.instrumentation.asyncpg", "AsyncPGInstrumentor"),
     ("redis", "opentelemetry.instrumentation.redis", "RedisInstrumentor"),
-    ("celery", "opentelemetry.instrumentation.celery", "CeleryInstrumentor"),
 )
 
 
@@ -173,9 +170,8 @@ def _instrument_libraries() -> None:
     """Client-side auto-instrumentation shared by every service.
 
     Imported lazily so `import telemetry` stays cheap. Each instrumentor imports
-    the library it wraps, and a service's image only has its own dependencies
-    (the agents have no asyncpg, Redis or Celery), so missing libraries are
-    skipped.
+    the library it wraps, and a process may not have every one of them, so
+    missing libraries are skipped.
     """
     for library, module, instrumentor in _INSTRUMENTED_LIBRARIES:
         if importlib.util.find_spec(library) is None:

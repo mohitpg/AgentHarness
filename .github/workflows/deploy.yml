@@ -1,12 +1,12 @@
 name: Deploy
 
-# Reusable: deploys infra/helm/agentide to one environment's namespace on the
+# Reusable: deploys infra/helm/agentharness to one environment's namespace on the
 # GKE cluster. It applies the app secret from the GitHub environment's secrets,
 # then runs `helm upgrade --install` and waits for the rollout. The caller must
 # grant id-token: write and pass `secrets: inherit`.
 #
 # Repository variables: GCP_PROJECT, GCP_REGION, WIF_PROVIDER, DEPLOYER_SA and
-# optionally GKE_CLUSTER (default agentide). Environment variables: API_HOST
+# optionally GKE_CLUSTER (default agentharness). Environment variables: API_HOST
 # and optionally AUTH_ADMIN_EMAILS.
 
 on:
@@ -17,7 +17,7 @@ on:
         type: string
         required: true
       env:
-        description: Chart environment (dev or prod), for namespace agentide-<env> and values-<env>.yaml
+        description: Chart environment (dev or prod), for namespace agentharness-<env> and values-<env>.yaml
         type: string
         required: true
       image-tag:
@@ -45,7 +45,7 @@ jobs:
     # named like a caller's workflow-level group: GitHub cancels that as a
     # deadlock.)
     concurrency:
-      group: helm-agentide-${{ inputs.env }}
+      group: helm-agentharness-${{ inputs.env }}
       cancel-in-progress: false
     outputs:
       api-url: https://${{ vars.API_HOST }}
@@ -56,7 +56,7 @@ jobs:
     env:
       GH_ENVIRONMENT: ${{ inputs.environment }}
       CHART_ENV: ${{ inputs.env }}
-      NAMESPACE: agentide-${{ inputs.env }}
+      NAMESPACE: agentharness-${{ inputs.env }}
       IMAGE_TAG: ${{ inputs.image-tag }}
       GCP_PROJECT: ${{ vars.GCP_PROJECT }}
       GCP_REGION: ${{ vars.GCP_REGION }}
@@ -85,7 +85,7 @@ jobs:
 
       - uses: google-github-actions/get-gke-credentials@v3
         with:
-          cluster_name: ${{ vars.GKE_CLUSTER || 'agentide' }}
+          cluster_name: ${{ vars.GKE_CLUSTER || 'agentharness' }}
           location: ${{ vars.GCP_REGION }}
           project_id: ${{ vars.GCP_PROJECT }}
 
@@ -123,7 +123,7 @@ jobs:
           done
 
           umask 077
-          env_file="$RUNNER_TEMP/agentide-secrets.env"
+          env_file="$RUNNER_TEMP/agentharness-secrets.env"
           : >"$env_file"
           for key in "${required[@]}" "${optional[@]}"; do
             if [ -n "${!key}" ]; then
@@ -133,7 +133,7 @@ jobs:
             fi
           done
 
-          kubectl -n "$NAMESPACE" create secret generic agentide-secrets \
+          kubectl -n "$NAMESPACE" create secret generic agentharness-secrets \
               --from-env-file "$env_file" --dry-run=client -o yaml |
             kubectl apply --server-side --field-manager github-actions --force-conflicts -f -
           # Passed to the chart so pods restart when a secret changes.
@@ -147,7 +147,7 @@ jobs:
         run: |
           args=(
             --namespace "$NAMESPACE"
-            -f "infra/helm/agentide/values-$CHART_ENV.yaml"
+            -f "infra/helm/agentharness/values-$CHART_ENV.yaml"
             --set-string "gcp.project=$GCP_PROJECT"
             --set-string "gcp.region=$GCP_REGION"
             --set-string "ingress.host=$API_HOST"
@@ -159,14 +159,14 @@ jobs:
           if [ -n "$AUTH_ADMIN_EMAILS" ]; then
             args+=(--set-string "config.authAdminEmails=${AUTH_ADMIN_EMAILS//,/\\,}")
           fi
-          helm upgrade --install agentide infra/helm/agentide "${args[@]}" \
+          helm upgrade --install agentharness infra/helm/agentharness "${args[@]}" \
             --rollback-on-failure --wait --timeout 15m
 
       - name: Show what failed
         if: failure()
         run: |
           kubectl -n "$NAMESPACE" get pods -o wide || true
-          kubectl -n "$NAMESPACE" logs job/agentide-migrate --all-containers --tail 100 || true
+          kubectl -n "$NAMESPACE" logs job/agentharness-migrate --all-containers --tail 100 || true
           kubectl -n "$NAMESPACE" get events --sort-by .lastTimestamp | tail -n 40 || true
 
       # Through the load balancer. Only warns: on the first deploy the

@@ -1,5 +1,5 @@
 [project]
-name = "agentide-schemas"
+name = "agentharness-schemas"
 version = "0.1.0"
 description = "Shared Pydantic schemas, event types, and DTO definitions"
 requires-python = ">=3.12"

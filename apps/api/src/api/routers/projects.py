@@ -12,22 +12,17 @@ see `api.deps.get_scope`.
 
 from __future__ import annotations
 
-import contextlib
 import uuid
-from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.db.session import get_db
 from api.deps import get_current_user, owned_project
-from api.models.conversation import Conversation
-from api.models.image import Image
-from api.models.project import Project
-from api.models.user import User
-from api.routers.sessions import drop_chat_threads
+from api.models import Attachment, Project, User
 from api.schemas.projects import ProjectCreate, ProjectRead, ProjectUpdate
+from api.services.staging import remove_files
 
 router = APIRouter()
 
@@ -79,7 +74,6 @@ async def rename_project(
 @router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_project(
     project_id: uuid.UUID,
-    request: Request,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> None:
@@ -90,24 +84,16 @@ async def delete_project(
     if count <= 1:
         raise HTTPException(status.HTTP_409_CONFLICT, "Can't delete your only project")
 
-    # Rows cascade with the project (FKs are ON DELETE CASCADE); the staged
-    # image files on disk don't, so sweep them first.
-    paths = await db.execute(
-        select(Image.path).where(Image.project_id == project_id, Image.user_id == user.id)
-    )
-    for (path,) in paths.all():
-        with contextlib.suppress(OSError):
-            Path(path).unlink()
-    session_ids = list(
-        (
-            await db.execute(
-                select(Conversation.id).where(
-                    Conversation.project_id == project_id, Conversation.user_id == user.id
-                )
+    # Rows cascade with the project (sessions, events, runs, documents); the
+    # staged attachment files on disk don't, so sweep them. A runner working on
+    # one of its runs stops at its next append (the run row is gone).
+    paths = (
+        await db.execute(
+            select(Attachment.path).where(
+                Attachment.project_id == project_id, Attachment.user_id == user.id
             )
-        ).scalars()
-    )
-
+        )
+    ).scalars().all()
     await db.delete(project)
     await db.commit()
-    await drop_chat_threads(request, session_ids)
+    remove_files(paths)

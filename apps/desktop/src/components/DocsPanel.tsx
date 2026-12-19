@@ -39,9 +39,15 @@ function DocCard({
         </button>
       </div>
       <div className="doc-meta">
-        <span>
-          {doc.num_chunks} chunk{doc.num_chunks === 1 ? '' : 's'}
-        </span>
+        {doc.status === 'ready' ? (
+          <span>
+            {doc.num_chunks} chunk{doc.num_chunks === 1 ? '' : 's'}
+          </span>
+        ) : (
+          <span className={`doc-status ${doc.status}`} title={doc.error ?? undefined}>
+            {doc.status === 'failed' ? 'failed' : `${doc.status} ${doc.progress}%`}
+          </span>
+        )}
         {doc.byte_size != null && <span>· {formatBytes(doc.byte_size)}</span>}
         <span>· {new Date(doc.created_at).toLocaleDateString()}</span>
       </div>
