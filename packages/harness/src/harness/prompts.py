@@ -1,4 +1,8 @@
-"""The main agent's system prompt."""
+"""System prompts: the main agent's, and the shared context subagents get.
+
+Everything here is stable within a session (the repo's instructions and skills
+are read once per run), so it forms the cacheable prefix.
+"""
 
 from __future__ import annotations
 
@@ -17,6 +21,9 @@ Guidelines:
 - Use web_search and web_fetch for current or external information, and cite URLs.
 - Use view_image to look at attached images when they aren't shown inline.
 - For work with three or more steps, keep a task list with todo_write.
+- Hand self-contained side work (broad searches, research, a review) to a
+  subagent with task, so your own context stays focused. Run independent ones
+  in parallel.
 - If a tool fails, read the error and adjust; don't repeat the same call.
 - Answer in Markdown. Be direct; skip filler.
 """
@@ -49,6 +56,8 @@ def system_prompt(
     branch: str | None = None,
     base_branch: str | None = None,
     permission_mode: str | None = None,
+    repo_instructions: str | None = None,
+    skills: list[tuple[str, str]] | None = None,
 ) -> str:
     parts = [BASE_PROMPT, f"Today's date is {(today or date.today()).isoformat()}."]
     if project_name:
@@ -62,6 +71,44 @@ def system_prompt(
         parts.append(PLAN_PROMPT)
     if tools:
         parts.append("Available tools: " + ", ".join(tools) + ".")
+    if skills:
+        parts.append(
+            "Skills (load one with the skill tool when it fits the task):\n"
+            + "\n".join(f"- {name}: {description}" for name, description in skills)
+        )
     if project_instructions and project_instructions.strip():
         parts.append("Project instructions from the user:\n" + project_instructions.strip())
+    if repo_instructions:
+        parts.append(_repo_instructions(repo_instructions))
+    return "\n\n".join(parts)
+
+
+def _repo_instructions(text: str) -> str:
+    return "Instructions from the repository (AGENTS.md / CLAUDE.md):\n" + text
+
+
+def subagent_context(
+    *,
+    today: date | None = None,
+    repo: str | None = None,
+    branch: str | None = None,
+    project_instructions: str | None = None,
+    repo_instructions: str | None = None,
+    permission_mode: str | None = None,
+) -> str:
+    """Appended to every subagent's own prompt: where it is and the house rules."""
+    parts = [f"Today's date is {(today or date.today()).isoformat()}."]
+    if repo:
+        parts.append(
+            f"The repository {repo} is cloned at /workspace on the branch "
+            f"{branch or 'of this session'}, shared with the agent that called you. Don't "
+            "commit, push or open pull requests: that agent does."
+        )
+    if permission_mode == "plan":
+        parts.append("Plan mode is on: only read-only tools will run.")
+    if project_instructions and project_instructions.strip():
+        parts.append("Project instructions from the user:\n" + project_instructions.strip())
+    if repo_instructions:
+        parts.append(_repo_instructions(repo_instructions))
+    parts.append("Reply with your final report only; the calling agent sees nothing else.")
     return "\n\n".join(parts)

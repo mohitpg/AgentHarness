@@ -20,13 +20,17 @@ import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 import httpx
 from sandbox import Sandbox
 
 from harness.provider import ModelProvider
 from harness.web import SearchClient
+
+if TYPE_CHECKING:
+    from harness.definitions import Skill
+    from harness.subagents import SubagentRunner
 
 MAX_OUTPUT_CHARS = 100_000  # stored in the event; the context truncates further
 
@@ -95,6 +99,10 @@ class ToolContext:
     file_hashes: dict[str, str] = field(default_factory=dict)
     # Appends a durable event to the session log (e.g. todo.updated).
     emit: Emit = _no_emit
+    # Runs `task` calls (None: no subagents, e.g. inside a subagent).
+    subagents: SubagentRunner | None = None
+    # name → skill, for the `skill` tool.
+    skills: dict[str, Skill] = field(default_factory=dict)
     extras: dict[str, Any] = field(default_factory=dict)
 
 
@@ -123,6 +131,10 @@ class Tool(ABC):
     @abstractmethod
     async def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult: ...
 
+    async def run_call(self, call_id: str, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+        """What the loop calls. Tools that need the call id (task) override this."""
+        return await self.run(args, ctx)
+
     def schema(self) -> dict[str, Any]:
         return {
             "type": "function",
@@ -145,6 +157,12 @@ class ToolRegistry:
 
     def get(self, name: str) -> Tool | None:
         return self._tools.get(name)
+
+    def without(self, *names: str) -> ToolRegistry:
+        return ToolRegistry([t for n, t in self._tools.items() if n not in names])
+
+    def only(self, names: tuple[str, ...]) -> ToolRegistry:
+        return ToolRegistry([t for n, t in self._tools.items() if n in names])
 
     def names(self) -> list[str]:
         return list(self._tools)

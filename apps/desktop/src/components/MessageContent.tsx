@@ -75,6 +75,7 @@ function prettyArgs(raw: string): string {
 function callSummary(tool: ToolItem): string {
   try {
     const args = JSON.parse(tool.arguments) as Record<string, unknown>
+    if (tool.name === 'task' && typeof args.description === 'string') return args.description
     const first = Object.values(args).find((v) => typeof v === 'string') as string | undefined
     if (first) return first.length > 80 ? `${first.slice(0, 80)}…` : first
   } catch {
@@ -100,10 +101,17 @@ export function ToolCard({ tool }: { tool: ToolItem }): JSX.Element {
         <span className="tool-icon" aria-hidden>
           {icon}
         </span>
-        <span className="tool-name">{tool.name}</span>
+        <span className="tool-name">{tool.agent ? `${tool.name} · ${tool.agent}` : tool.name}</span>
         {summary && <span className="tool-summary">{summary}</span>}
         <span className="tool-chevron">{open ? '▾' : '▸'}</span>
       </button>
+      {tool.steps && tool.steps.length > 0 && (
+        <div className="tool-steps">
+          {tool.steps.map((s) => (
+            <ToolCard key={s.callId} tool={s} />
+          ))}
+        </div>
+      )}
       {open && (
         <div className="tool-detail">
           <div className="tool-section-label">input</div>

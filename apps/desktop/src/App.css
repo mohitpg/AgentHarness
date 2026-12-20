@@ -1482,3 +1482,13 @@
 .diff-line.del { background: #2a1517; color: #fca5a5; }
 .diff-line.hunk { color: #8b91ff; }
 .diff-empty, .diff-footnote { font-size: 0.72rem; color: #666; padding: 6px 8px; }
+
+/* A subagent's tool calls, nested under its task card. */
+.tool-steps {
+  margin: 2px 0 4px 14px;
+  padding-left: 8px;
+  border-left: 1px solid #2a2f3a;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}

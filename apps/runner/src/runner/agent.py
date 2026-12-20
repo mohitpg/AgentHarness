@@ -11,6 +11,11 @@ and the user's latest pushes merged before the loop starts. Code tools work in
 it, commits the user pushes mid-run are merged between steps, and leftovers are
 committed and pushed when the run ends. Without a sandbox provider, repo
 sessions fail with a clear message; other sessions work as before.
+
+The repo can add instructions (AGENTS.md / CLAUDE.md), subagents, skills and
+hooks under `.agentharness/` (see harness.definitions); they're read from the
+sandbox at the start of each run. Every session can hand work to subagents with
+`task`; their events go to the same log under their own agent_id.
 """
 
 from __future__ import annotations
@@ -28,9 +33,14 @@ from harness import (
     ModelCatalog,
     ModelProvider,
     PermissionPolicy,
+    SkillTool,
+    SubagentRunner,
+    TaskTool,
     ToolContext,
     Usage,
     default_tools,
+    load_workspace,
+    subagent_context,
     system_prompt,
 )
 from harness.web import SerperClient
@@ -102,6 +112,9 @@ class RunSink:
         async with self._factory() as db:
             return [to_wire(e) for e in await list_events(db, self.session_id, after=after_seq)]
 
+    def for_agent(self, agent_id: str) -> RunSink:
+        return RunSink(self._writer, self._factory, self.lease, self.session_id, agent_id)
+
 
 class RepoUnavailable(Exception):
     """A repo session can't get a working sandbox; the run fails with this message."""
@@ -166,7 +179,14 @@ class AgentRunner:
 
         model = session.model or self.settings.model_main
         info = await self.catalog.info(model)
+        workspace = await load_workspace(box)
+        if box is None:  # these two only make sense with a repository
+            workspace.agents.pop("explore", None)
+            workspace.agents.pop("reviewer", None)
         tools = default_tools(code=box is not None)
+        tools.add(TaskTool(workspace.agents))
+        if workspace.skills:
+            tools.add(SkillTool(workspace.skills))
         attachments = SessionAttachments(self.factory, session.user_id, project.id, session_id)
 
         ctx = ToolContext(
@@ -186,6 +206,7 @@ class AgentRunner:
             sandbox=box,
             git=git,
             emit=emit,
+            skills=workspace.skills,
         )
         prompt = system_prompt(
             project_name=project.name,
@@ -194,6 +215,15 @@ class AgentRunner:
             repo=project.repo if git else None,
             branch=git.branch if git else None,
             base_branch=git.base if git else None,
+            permission_mode=session.permission_mode,
+            repo_instructions=workspace.instructions,
+            skills=[(s.name, s.description) for s in workspace.skills.values()],
+        )
+        sub_prompt = subagent_context(
+            repo=project.repo if git else None,
+            branch=git.branch if git else None,
+            project_instructions=project.instructions,
+            repo_instructions=workspace.instructions,
             permission_mode=session.permission_mode,
         )
         limits = LoopLimits(
@@ -208,7 +238,30 @@ class AgentRunner:
             if git is not None and any(e.type == EventType.GIT_UPDATED for e in arrived):
                 await git.sync(source="your local commits")
 
+        async def context_window(model_id: str) -> int:
+            return (await self.catalog.info(model_id)).context_length
+
         while True:
+            policy = PermissionPolicy.build(
+                session.permission_mode, project.permission_rules, history
+            )
+            ctx.subagents = SubagentRunner(
+                provider=self.provider,
+                sink=sink,
+                tools=tools,
+                tool_context=ctx,
+                policy=policy,
+                agents=workspace.agents,
+                model=self.settings.model_subagent,
+                cancel=cancel,
+                context_prompt=sub_prompt,
+                limits=limits,
+                max_tokens=self.settings.llm_max_tokens,
+                hooks=workspace.hooks,
+                input_timeout=self.settings.input_timeout_seconds,
+                compact_model=self.settings.model_compact,
+                context_window=context_window,
+            )
             loop = AgentLoop(
                 provider=self.provider,
                 sink=sink,
@@ -221,11 +274,12 @@ class AgentRunner:
                 max_tokens=self.settings.llm_max_tokens,
                 offer_tools=info.supports_tools,
                 resolve_images=attachments.inline_images if info.supports_vision else None,
-                policy=PermissionPolicy.build(
-                    session.permission_mode, project.permission_rules, history
-                ),
+                policy=policy,
                 before_step=before_step,
                 input_timeout=self.settings.input_timeout_seconds,
+                context_window=info.context_length,
+                compact_model=self.settings.model_compact,
+                hooks=workspace.hooks,
             )
             try:
                 outcome = await loop.run(cancel)

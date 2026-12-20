@@ -93,6 +93,8 @@ export interface SessionEvent {
     | 'git.pushed'
     | 'pr.opened'
     | 'context.compacted'
+    | 'subagent.started'
+    | 'hook.result'
     | string
   payload: Record<string, unknown>
   created_at: string | null

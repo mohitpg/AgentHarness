@@ -2,6 +2,8 @@
 // the task list and a per-run trace. One reducer replaces the old useChat,
 // useTasks and trace.ts. Events are replayed from seq 0 on open and tailed
 // live after that; anything at or below `lastSeq` is a duplicate and ignored.
+// A subagent's events (agent_id "task:<callId>") nest under the main agent's
+// `task` tool card with that call id.
 
 import type { AttachmentRef, SessionEvent, TodoItem, ToolCallPayload } from '../types'
 
@@ -15,6 +17,9 @@ export interface ToolItem {
   arguments: string
   status: ToolStatus
   output?: string
+  // task calls: the subagent's name and the tool calls it made.
+  agent?: string
+  steps?: ToolItem[]
 }
 
 export interface UserItem {
@@ -149,18 +154,80 @@ function updateRun(
   return runs.map((r) => (r.runId === runId ? patch(r) : r))
 }
 
-function patchTool(items: TimelineItem[], callId: string, patch: Partial<ToolItem>): TimelineItem[] {
+function updateTool(
+  items: TimelineItem[],
+  callId: string,
+  fn: (tool: ToolItem) => ToolItem,
+): TimelineItem[] {
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i]
     if (item.kind !== 'assistant' || !item.tools.some((t) => t.callId === callId)) continue
     const next = items.slice()
-    next[i] = {
-      ...item,
-      tools: item.tools.map((t) => (t.callId === callId ? { ...t, ...patch } : t)),
-    }
+    next[i] = { ...item, tools: item.tools.map((t) => (t.callId === callId ? fn(t) : t)) }
     return next
   }
   return items
+}
+
+function patchTool(items: TimelineItem[], callId: string, patch: Partial<ToolItem>): TimelineItem[] {
+  return updateTool(items, callId, (t) => ({ ...t, ...patch }))
+}
+
+const SUBAGENT_PREFIX = 'task:'
+
+// A subagent's event: update the steps of the task card it belongs to.
+function applySubagentEvent(state: SessionView, next: SessionView, ev: SessionEvent): SessionView {
+  const parent = ev.agent_id.slice(SUBAGENT_PREFIX.length)
+  const p = ev.payload
+  const patchStep = (callId: string, patch: Partial<ToolItem>): TimelineItem[] =>
+    updateTool(next.items, parent, (t) => ({
+      ...t,
+      steps: (t.steps ?? []).map((s) => (s.callId === callId ? { ...s, ...patch } : s)),
+    }))
+  switch (ev.type) {
+    case 'subagent.started':
+      next.items = patchTool(state.items, parent, { agent: str(p.agent) })
+      break
+    case 'assistant.message': {
+      const calls = (p.tool_calls as ToolCallPayload[] | undefined) ?? []
+      next.items = updateTool(state.items, parent, (t) => ({
+        ...t,
+        steps: [
+          ...(t.steps ?? []),
+          ...calls.map((c) => ({
+            callId: c.id,
+            name: c.name,
+            arguments: c.arguments,
+            status: 'running' as const,
+          })),
+        ],
+      }))
+      break
+    }
+    case 'tool.result': {
+      const callId = str(p.call_id)
+      next.items = patchStep(callId, {
+        status: p.is_error === true ? 'error' : 'done',
+        output: str(p.output),
+      })
+      next.approvals = state.approvals.filter((a) => a.callId !== callId)
+      break
+    }
+    case 'approval.requested': {
+      const callId = str(p.call_id)
+      if (!state.approvals.some((a) => a.callId === callId)) {
+        next.approvals = [
+          ...state.approvals,
+          { callId, name: str(p.name), arguments: str(p.arguments, '{}'), reason: str(p.reason) },
+        ]
+      }
+      next.items = patchStep(callId, { status: 'awaiting' })
+      break
+    }
+    default:
+      break
+  }
+  return next
 }
 
 const REASON_TEXT: Record<string, string> = {
@@ -191,7 +258,9 @@ export function runNoteText(note: RunNoteItem): string {
 export function applyEvent(state: SessionView, ev: SessionEvent): SessionView {
   if (ev.seq != null && ev.seq <= state.lastSeq) return state
   if (ev.agent_id !== 'main' && ev.type !== 'user.message') {
-    return ev.seq != null ? { ...state, lastSeq: ev.seq } : state
+    if (ev.seq == null) return state
+    const advanced = { ...state, lastSeq: ev.seq }
+    return ev.agent_id.startsWith(SUBAGENT_PREFIX) ? applySubagentEvent(state, advanced, ev) : advanced
   }
   const next: SessionView = ev.seq != null ? { ...state, lastSeq: ev.seq } : { ...state }
   const p = ev.payload
@@ -307,9 +376,47 @@ export function applyEvent(state: SessionView, ev: SessionEvent): SessionView {
     }
 
     case 'approval.resolved': {
+      // Written by the API as "main", also for a subagent's call.
       const callId = str(p.call_id)
       next.approvals = state.approvals.filter((a) => a.callId !== callId)
       next.items = patchTool(state.items, callId, { status: 'running' })
+      next.items = next.items.map((item) =>
+        item.kind === 'assistant' && item.tools.some((t) => t.steps?.some((s) => s.callId === callId))
+          ? {
+              ...item,
+              tools: item.tools.map((t) => ({
+                ...t,
+                steps: t.steps?.map((s) => (s.callId === callId ? { ...s, status: 'running' as const } : s)),
+              })),
+            }
+          : item,
+      )
+      break
+    }
+
+    case 'hook.result': {
+      next.items = [
+        ...state.items,
+        {
+          kind: 'git',
+          key: `h${ev.seq}`,
+          status: 'error',
+          text: `Stop hook \`${str(p.command)}\` failed; the agent is fixing it.`,
+        },
+      ]
+      break
+    }
+
+    case 'context.compacted': {
+      next.items = [
+        ...state.items,
+        {
+          kind: 'git',
+          key: `c${ev.seq}`,
+          status: 'merged',
+          text: 'Earlier conversation was summarised to stay within the model\'s context.',
+        },
+      ]
       break
     }
 
@@ -408,7 +515,16 @@ export function applyEvent(state: SessionView, ev: SessionEvent): SessionView {
               streaming: false,
               tools: item.tools.map((t) =>
                 t.status === 'running' || t.status === 'awaiting'
-                  ? { ...t, status: 'error' as const, output: 'Not finished.' }
+                  ? {
+                      ...t,
+                      status: 'error' as const,
+                      output: 'Not finished.',
+                      steps: t.steps?.map((st) =>
+                        st.status === 'running' || st.status === 'awaiting'
+                          ? { ...st, status: 'error' as const, output: 'Not finished.' }
+                          : st,
+                      ),
+                    }
                   : t,
               ),
             }

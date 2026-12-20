@@ -1,6 +1,7 @@
 """Built-in tools: web, knowledge base, images, the task list, and (in repo
 sessions) the sandbox code tools, pull requests and ask_user."""
 
+from harness.tools.agents import SkillTool, TaskTool
 from harness.tools.base import (
     AttachmentData,
     AttachmentStore,
@@ -64,6 +65,8 @@ __all__ = [
     "KnowledgeBase",
     "KnowledgeSearchTool",
     "ReadTool",
+    "SkillTool",
+    "TaskTool",
     "TodoWriteTool",
     "Tool",
     "ToolContext",

@@ -59,6 +59,20 @@ def build_messages(
     images: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
+    events = list(events)
+    # After a compaction, this agent's context restarts from the summary.
+    compacted = next(
+        (e for e in reversed(events)
+         if e.type == EventType.CONTEXT_COMPACTED and e.agent_id == agent_id),
+        None,
+    )
+    if compacted is not None:
+        through = int(compacted.payload.get("through_seq") or 0)
+        messages.append({"role": "user", "content": (
+            "[AgentHarness] The earlier conversation was compacted. Summary:\n\n"
+            + str(compacted.payload.get("summary") or "")
+        )})
+        events = [e for e in events if (e.seq or 0) > through]
     # A user message sent while tools were running lands between the assistant's
     # tool calls and their results in the log. Providers require the results to
     # follow the calls directly, so such a message waits until they're all in.
@@ -70,10 +84,13 @@ def build_messages(
         deferred.clear()
 
     for event in events:
-        if event.agent_id != agent_id and event.type != EventType.USER_MESSAGE:
+        # The user talks to the main agent; a subagent sees only its own events.
+        if event.agent_id != agent_id:
             continue
         p = event.payload
-        if event.type == EventType.USER_MESSAGE:
+        if event.type == EventType.SUBAGENT_STARTED:
+            messages.append({"role": "user", "content": str(p.get("prompt") or "")})
+        elif event.type == EventType.USER_MESSAGE:
             user = {"role": "user", "content": _user_content(p, images)}
             if open_calls:
                 deferred.append(user)
@@ -97,8 +114,11 @@ def build_messages(
                 msg["reasoning_details"] = p["reasoning_details"]
             messages.append(msg)
             open_calls = {str(c["id"]) for c in calls}
-        elif event.type == EventType.GIT_SYNC and p.get("status") in ("conflict", "merged"):
-            note = {"role": "user", "content": _git_note(p)}
+        elif (
+            event.type == EventType.GIT_SYNC and p.get("status") in ("conflict", "merged")
+        ) or event.type == EventType.HOOK_RESULT:
+            text = _hook_note(p) if event.type == EventType.HOOK_RESULT else _git_note(p)
+            note = {"role": "user", "content": text}
             if open_calls:
                 deferred.append(note)
             else:
@@ -117,6 +137,14 @@ def build_messages(
                 flush()
     flush()
     return _merge_consecutive_users(messages)
+
+
+def _hook_note(payload: dict[str, Any]) -> str:
+    return (
+        f"[AgentHarness] The repo's stop hook `{payload.get('command')}` failed "
+        f"(exit {payload.get('exit_code')}). Fix the problem, then finish.\n\n"
+        f"{payload.get('output') or ''}"
+    )
 
 
 def _git_note(payload: dict[str, Any]) -> str:
@@ -155,6 +183,58 @@ def _as_parts(content: str | list[dict[str, Any]]) -> list[dict[str, Any]]:
     if isinstance(content, str):
         return [{"type": "text", "text": content}]
     return list(content)
+
+
+# ── context size ──────────────────────────────────────────────────────────────
+CLEARED = "[Old tool result cleared to save context. Run the tool again if you need it.]"
+
+
+def _text_of(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):  # parts: count text, not inline image data
+        return " ".join(str(p.get("text") or "") for p in content if isinstance(p, dict))
+    return ""
+
+
+def estimate_tokens(messages: list[dict[str, Any]]) -> int:
+    """A rough count (4 characters a token) of a message list."""
+    chars = 0
+    for m in messages:
+        chars += len(_text_of(m.get("content"))) + 16
+        for c in m.get("tool_calls") or []:
+            chars += len(c["function"]["name"]) + len(c["function"]["arguments"])
+    return chars // 4
+
+
+def clear_old_tool_results(
+    messages: list[dict[str, Any]], keep: int = 6
+) -> list[dict[str, Any]]:
+    """Replace all but the last ``keep`` long tool results with a stub."""
+    tool_indexes = [i for i, m in enumerate(messages) if m["role"] == "tool"]
+    old = set(tool_indexes[:-keep] if keep else tool_indexes)
+    return [
+        {**m, "content": CLEARED} if i in old and len(_text_of(m["content"])) > 300 else m
+        for i, m in enumerate(messages)
+    ]
+
+
+def render_transcript(messages: list[dict[str, Any]], max_chars: int = 400_000) -> str:
+    """A plain-text transcript (system prompt left out) for the compaction model."""
+    lines: list[str] = []
+    for m in messages:
+        if m["role"] == "system":
+            continue
+        text = _clip(_text_of(m.get("content")), 3_000)
+        calls = ", ".join(
+            f"{c['function']['name']}({_clip(c['function']['arguments'], 300)})"
+            for c in m.get("tool_calls") or []
+        )
+        if calls:
+            text = f"{text}\n[calls: {calls}]".strip()
+        lines.append(f"## {m['role']}\n{text}")
+    transcript = "\n\n".join(lines)
+    return transcript[-max_chars:]
 
 
 def pending_tool_calls(events: list[SessionEvent], *, agent_id: str = "main") -> list[ToolCall]:

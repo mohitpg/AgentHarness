@@ -107,5 +107,32 @@ class MemorySink:
     async def fetch_new(self, after_seq: int) -> list[SessionEvent]:
         return [e for e in self.events if (e.seq or 0) > after_seq]
 
+    def for_agent(self, agent_id: str) -> _AgentView:
+        return _AgentView(self, agent_id)
+
     def of_type(self, type: str) -> list[SessionEvent]:
         return [e for e in self.events if e.type == type]
+
+
+class _AgentView:
+    """`MemorySink.for_agent`: the same list, appending under another agent_id."""
+
+    def __init__(self, sink: MemorySink, agent_id: str) -> None:
+        self.sink = sink
+        self.agent_id = agent_id
+
+    async def append(self, type: str, payload: dict[str, Any], *, usage: Usage | None = None
+                     ) -> SessionEvent:
+        event = self.sink.add(type, payload, agent_id=self.agent_id)
+        if self.sink.after_append is not None:
+            self.sink.after_append(event)
+        return event
+
+    async def delta(self, payload: dict[str, Any]) -> None:
+        return None
+
+    async def fetch_new(self, after_seq: int) -> list[SessionEvent]:
+        return await self.sink.fetch_new(after_seq)
+
+    def for_agent(self, agent_id: str) -> _AgentView:
+        return _AgentView(self.sink, agent_id)

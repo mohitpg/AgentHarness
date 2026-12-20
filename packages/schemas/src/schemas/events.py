@@ -30,7 +30,13 @@ Payloads, by type:
   git.sync            {status: merged|conflict|error, branch, files?, detail?}
   git.pushed          {branch, sha, commits}
   pr.opened           {url, number, title, created}
-  context.compacted   {summary, through_seq}
+  context.compacted   {summary, through_seq}   (per agent_id: that agent's context
+                                               restarts from the summary)
+  subagent.started    {agent, description, prompt}   (agent_id "task:<call_id>":
+                       the subagent's own events follow under that agent_id; the
+                       parent's tool.result for <call_id> is its final answer)
+  hook.result         {hook: stop, command, exit_code, output}   (a failing stop
+                       hook: the agent is asked to fix it and continue)
 """
 
 from __future__ import annotations
@@ -60,6 +66,8 @@ class EventType(StrEnum):
     GIT_PUSHED = "git.pushed"
     PR_OPENED = "pr.opened"
     CONTEXT_COMPACTED = "context.compacted"
+    SUBAGENT_STARTED = "subagent.started"
+    HOOK_RESULT = "hook.result"
 
 
 # Types that are never persisted.
