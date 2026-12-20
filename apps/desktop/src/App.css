@@ -1222,3 +1222,263 @@
 
 .doc-status { color: #8b91ff; }
 .doc-status.failed { color: #f87171; }
+
+/* ── Repo sessions: repo chip, session bar, folder chip ──────────────────── */
+.repo-chip.linked svg { color: #8b91ff; }
+.repo-menu, .folder-menu { min-width: 280px; max-width: 360px; padding: 4px; }
+.repo-menu button, .folder-menu button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  background: transparent;
+  color: #e5e5e5;
+  border: none;
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: 6px;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+.repo-menu button:hover:not(:disabled), .folder-menu button:hover:not(:disabled) { background: #262626; }
+.repo-menu button.active { color: #c7c9ff; }
+.repo-menu button:disabled, .folder-menu button:disabled { opacity: 0.5; cursor: default; }
+.menu-note { padding: 4px 10px 8px; font-size: 0.78rem; color: #aaa; line-height: 1.4; }
+.menu-note.mono { font-family: ui-monospace, monospace; font-size: 0.72rem; word-break: break-all; }
+.menu-warn {
+  margin: 4px 6px 8px;
+  padding: 8px 10px;
+  font-size: 0.76rem;
+  color: #fbbf24;
+  background: #2a2214;
+  border-radius: 6px;
+  line-height: 1.4;
+}
+.menu-row { display: flex; gap: 4px; padding: 4px 6px; flex-wrap: wrap; }
+.menu-row button { flex: 1; align-items: center !important; border: 1px solid #2a2a2a !important; }
+.menu-primary {
+  margin: 4px 6px 8px;
+  align-items: center !important;
+  background: #6366f1 !important;
+  color: #fff !important;
+}
+.file-list { margin: 6px 0; padding-left: 16px; font-family: ui-monospace, monospace; font-size: 0.72rem; }
+
+.session-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 16px;
+  border-bottom: 1px solid #1f1f1f;
+  font-size: 0.76rem;
+  color: #999;
+  min-height: 32px;
+  flex-wrap: wrap;
+}
+.session-bar-repo { color: #ccc; font-weight: 500; }
+.session-bar-spacer { flex: 1; }
+.branch-chip, .push-chip, .pr-chip, .sandbox-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #1a1a1a;
+  border: 1px solid #262626;
+}
+.branch-chip code { font-size: 0.72rem; color: #c7c9ff; }
+.branch-chip.muted { color: #666; }
+.branch-arrow { color: #555; }
+.push-chip { color: #4ade80; font-family: ui-monospace, monospace; font-size: 0.72rem; }
+.pr-chip { color: #8b91ff; text-decoration: none; }
+.pr-chip:hover { background: #232336; }
+.sandbox-chip.preparing { color: #8b91ff; }
+.sandbox-chip.error { color: #f87171; background: #2a1719; }
+
+.folder-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #1a1a1a;
+  border: 1px solid #2a2a2a;
+  color: #aaa;
+  font-size: 0.76rem;
+  cursor: pointer;
+}
+.folder-chip:hover { background: #222; }
+.folder-chip.ok { color: #4ade80; border-color: #1f3d2a; }
+.folder-chip.busy { color: #8b91ff; border-color: #2e2e4a; }
+.folder-chip.warn { color: #fbbf24; border-color: #3d3420; }
+.folder-chip.error { color: #f87171; border-color: #45292b; }
+.dropdown-menu-down.folder-menu { left: auto; right: 0; }
+
+/* ── Approvals and questions ─────────────────────────────────────────────── */
+.approval-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 24px 0;
+  align-items: center;
+}
+.approval-parked { font-size: 0.76rem; color: #fbbf24; }
+.approval-card, .question-card {
+  width: 100%;
+  max-width: 760px;
+  box-sizing: border-box;
+  background: #17171f;
+  border: 1px solid #3a3a5a;
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.approval-head { display: flex; align-items: center; gap: 8px; }
+.approval-title { font-weight: 600; color: #e5e5e5; font-size: 0.85rem; }
+.approval-reason { color: #999; font-size: 0.76rem; }
+.approval-summary {
+  font-size: 0.78rem;
+  color: #c7c9ff;
+  background: #101018;
+  padding: 6px 8px;
+  border-radius: 6px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.approval-toggle {
+  align-self: flex-start;
+  background: none;
+  border: none;
+  color: #777;
+  font-size: 0.72rem;
+  cursor: pointer;
+  padding: 0;
+}
+.approval-args { margin: 0; font-size: 0.72rem; color: #aaa; max-height: 200px; overflow: auto; }
+.approval-actions, .question-options { display: flex; gap: 6px; flex-wrap: wrap; }
+.approval-actions button, .question-options button {
+  border: 1px solid #2a2a2a;
+  background: #1f1f1f;
+  color: #e5e5e5;
+  border-radius: 6px;
+  padding: 6px 12px;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+.approval-actions button.approve { background: #6366f1; border-color: #6366f1; color: #fff; }
+.approval-actions button.deny:hover { background: #3a1d1f; }
+.approval-actions button:disabled, .question-options button:disabled { opacity: 0.5; cursor: default; }
+.question-text { color: #e5e5e5; font-size: 0.88rem; }
+.question-hint { color: #777; font-size: 0.72rem; }
+.tool-card.awaiting { border-color: #3a3a5a; }
+.tool-card.awaiting .tool-icon { color: #fbbf24; }
+.run-note.git { background: #16201a; color: #86efac; }
+.run-note.git.conflict, .run-note.git.error { background: #2a2214; color: #fbbf24; }
+
+/* ── Composer: mode/model pickers, uncommitted-files notice ──────────────── */
+.composer-controls {
+  width: 100%;
+  max-width: 760px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.composer .control-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px !important;
+  background: #1b1b1b !important;
+  color: #9ca3af !important;
+  border: 1px solid #2a2a2a !important;
+  border-radius: 999px;
+  font-size: 0.74rem !important;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer .control-chip.mode-plan { color: #93c5fd !important; }
+.composer .control-chip.mode-ask { color: #fbbf24 !important; }
+.control-menu { min-width: 240px; padding: 4px; }
+.model-menu { width: 340px; }
+.control-menu button {
+  display: flex !important;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  background: transparent !important;
+  color: #e5e5e5 !important;
+  text-align: left;
+  padding: 7px 10px !important;
+  border-radius: 6px;
+}
+.control-menu button:hover, .control-menu button.active { background: #262626 !important; }
+.model-filter {
+  margin: 6px;
+  padding: 6px 8px;
+  background: #111;
+  border: 1px solid #2a2a2a;
+  border-radius: 6px;
+  color: #e5e5e5;
+  font-size: 0.8rem;
+}
+.model-list { max-height: 320px; overflow-y: auto; display: flex; flex-direction: column; }
+.composer-hint { font-size: 0.72rem; color: #93c5fd; }
+.uncommitted-note {
+  width: 100%;
+  max-width: 760px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.78rem;
+  color: #fbbf24;
+}
+.composer .uncommitted-note button {
+  padding: 4px 10px;
+  font-size: 0.76rem;
+  background: #3d3420;
+  color: #fde68a;
+}
+
+/* ── Changes panel ───────────────────────────────────────────────────────── */
+.diff-summary { font-size: 0.78rem; color: #aaa; display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+.diff-summary a { color: #8b91ff; }
+.diff-file { border: 1px solid #222; border-radius: 6px; margin-bottom: 6px; overflow: hidden; }
+.diff-file-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  background: #151515;
+  border: none;
+  color: #ddd;
+  padding: 6px 8px;
+  font-size: 0.76rem;
+  cursor: pointer;
+  text-align: left;
+}
+.diff-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, monospace; }
+.diff-status { font-weight: 700; width: 12px; }
+.diff-status.added { color: #4ade80; }
+.diff-status.removed { color: #f87171; }
+.diff-status.modified, .diff-status.renamed { color: #fbbf24; }
+.diff-count { font-family: ui-monospace, monospace; font-size: 0.72rem; }
+.diff-count.add { color: #4ade80; }
+.diff-count.del { color: #f87171; }
+.diff-patch {
+  margin: 0;
+  padding: 6px 0;
+  font-size: 0.7rem;
+  line-height: 1.45;
+  overflow-x: auto;
+  background: #0d0d0d;
+}
+.diff-line { display: block; padding: 0 8px; white-space: pre; }
+.diff-line.add { background: #12261a; color: #86efac; }
+.diff-line.del { background: #2a1517; color: #fca5a5; }
+.diff-line.hunk { color: #8b91ff; }
+.diff-empty, .diff-footnote { font-size: 0.72rem; color: #666; padding: 6px 8px; }

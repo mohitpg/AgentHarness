@@ -1,21 +1,44 @@
 // Mirrors the apps/api DTOs and the packages/schemas session event contract.
 
-// A project scopes all user data (sessions, uploads, indexed docs).
+// A project scopes all user data (sessions, uploads, indexed docs). Linked to
+// a GitHub repo, its sessions get a sandbox and a branch each.
+export type NetworkMode = 'none' | 'allowlist' | 'full'
+
+export interface PermissionRule {
+  tool: string
+  action: 'allow' | 'ask' | 'deny'
+  pattern?: string
+}
+
 export interface Project {
   id: string
   name: string
+  repo: string | null
+  default_branch: string | null
+  installation_id: number | null
+  instructions: string | null
+  setup_script: string | null
+  network_mode: NetworkMode
+  permission_rules: PermissionRule[]
   created_at: string
   updated_at: string
 }
 
+export type ProjectPatch = Partial<
+  Pick<Project, 'name' | 'instructions' | 'setup_script' | 'network_mode' | 'permission_rules'>
+> & { repo?: string; installation_id?: number | null; default_branch?: string }
+
 export type SessionStatus = 'idle' | 'running' | 'awaiting_input' | 'error'
+export type PermissionMode = 'plan' | 'auto' | 'ask'
 
 export interface Session {
   id: string
   title: string | null
   status: SessionStatus
   model: string | null
-  permission_mode: string
+  permission_mode: PermissionMode
+  base_branch: string | null
+  work_branch: string | null
   last_seq: number
   input_tokens: number
   output_tokens: number
@@ -58,12 +81,74 @@ export interface SessionEvent {
     | 'assistant.message'
     | 'tool.result'
     | 'todo.updated'
+    | 'tool.started'
+    | 'approval.requested'
+    | 'approval.resolved'
+    | 'input.requested'
     | 'run.started'
     | 'run.finished'
+    | 'sandbox.status'
+    | 'git.updated'
+    | 'git.sync'
+    | 'git.pushed'
+    | 'pr.opened'
     | 'context.compacted'
     | string
   payload: Record<string, unknown>
   created_at: string | null
+}
+
+// ── Models, GitHub, diffs ─────────────────────────────────────────
+export interface ModelInfo {
+  id: string
+  name: string
+  context_length: number
+  prompt_price: number // USD per million tokens
+  completion_price: number
+  supports_vision: boolean
+}
+
+export interface ModelList {
+  default: string
+  models: ModelInfo[]
+}
+
+export interface GitHubInstallation {
+  installation_id: number
+  account_login: string
+  account_type: string
+}
+
+export interface GitHubStatus {
+  configured: boolean
+  installations: GitHubInstallation[]
+}
+
+export interface Repo {
+  full_name: string
+  default_branch: string
+  private: boolean
+  installation_id: number
+  html_url: string | null
+}
+
+export interface DiffFile {
+  filename: string
+  status: string
+  additions: number
+  deletions: number
+  patch: string | null
+  previous_filename: string | null
+}
+
+export interface SessionDiff {
+  base: string | null
+  head: string | null
+  ahead_by: number
+  behind_by: number
+  html_url: string | null
+  files: DiffFile[]
+  note: string | null
 }
 
 // ── RAG ───────────────────────────────────────────────────────────

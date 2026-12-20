@@ -1,20 +1,25 @@
 import { useCallback, useEffect, useState } from 'react'
 
+import ChangesPanel from './components/ChangesPanel'
 import ChatPanel from './components/ChatPanel'
 import DocsPanel from './components/DocsPanel'
 import HealthBadge from './components/HealthBadge'
 import ProjectSwitcher from './components/ProjectSwitcher'
+import RepoPicker from './components/RepoPicker'
 import SessionList from './components/SessionList'
 import TracePanel from './components/TracePanel'
 import UserMenu from './components/UserMenu'
 import { useDocuments } from './hooks/useDocuments'
+import { useGitSync } from './hooks/useGitSync'
 import type { UseProjects } from './hooks/useProjects'
 import { useSession } from './hooks/useSession'
+import { getSession, updateSession } from './lib/api'
 import type { AuthUser } from './lib/auth'
+import type { PermissionMode, Session } from './types'
 import './App.css'
 
 // The right side hosts exactly one panel at a time (or none).
-type RightPanel = 'trace' | 'docs'
+type RightPanel = 'trace' | 'docs' | 'changes'
 
 interface Props {
   user: AuthUser
@@ -36,6 +41,12 @@ function App({ user, projects }: Props): JSX.Element {
   const [rightPanel, setRightPanel] = useState<RightPanel | null>('trace')
   // Filename of the source a citation points at; opens + highlights the Sources panel.
   const [highlightDoc, setHighlightDoc] = useState<string | null>(null)
+  // The active session's row (branch, model, mode); null for a draft.
+  const [meta, setMeta] = useState<Session | null>(null)
+  // What a draft is created with; existing sessions change through PATCH.
+  const [draftMode, setDraftMode] = useState<PermissionMode>('auto')
+  const [draftModel, setDraftModel] = useState<string | null>(null)
+  const project = projects.projects.find((p) => p.id === projects.activeId) ?? null
 
   // Open a fresh draft — on startup, via "New chat", or after the active
   // session is deleted — so one is always ready without touching the server.
@@ -68,7 +79,11 @@ function App({ user, projects }: Props): JSX.Element {
   )
 
   // The session's event stream, folded into the timeline and the run trace.
-  const session = useSession(activeId, { isDraft, onPersisted: handlePersisted })
+  const session = useSession(activeId, {
+    isDraft,
+    onPersisted: handlePersisted,
+    draftSettings: { model: draftModel, permission_mode: draftMode },
+  })
   // Indexed-document list backing the Sources panel.
   const documents = useDocuments()
 
@@ -77,6 +92,43 @@ function App({ user, projects }: Props): JSX.Element {
   useEffect(() => {
     if (!running) setSessionsRefresh((n) => n + 1)
   }, [running])
+
+  useEffect(() => {
+    if (!activeId || isDraft) {
+      setMeta(null)
+      return
+    }
+    let live = true
+    getSession(activeId)
+      .then((row) => live && setMeta(row))
+      .catch(() => live && setMeta(null))
+    return () => {
+      live = false
+    }
+  }, [activeId, isDraft, sessionsRefresh])
+
+  const mode: PermissionMode = meta?.permission_mode ?? draftMode
+  const model = meta ? meta.model : draftModel
+
+  const changeMode = (next: PermissionMode): void => {
+    if (!meta) setDraftMode(next)
+    else void updateSession(meta.id, { permission_mode: next }).then(setMeta).catch(() => undefined)
+  }
+
+  const changeModel = (next: string | null): void => {
+    if (!meta) setDraftModel(next)
+    else void updateSession(meta.id, { model: next ?? '' }).then(setMeta).catch(() => undefined)
+  }
+
+  // The linked local folder, following this session's branch.
+  const sync = useGitSync({
+    projectId: project?.id ?? '',
+    repo: project?.repo ?? null,
+    sessionId: meta?.id ?? null,
+    branch: meta?.work_branch ?? null,
+    base: meta?.base_branch ?? null,
+    agentSha: session.view.git?.sha ?? null,
+  })
 
   const toggleRight = (panel: RightPanel): void =>
     setRightPanel((cur) => (cur === panel ? null : panel))
@@ -99,6 +151,7 @@ function App({ user, projects }: Props): JSX.Element {
             AgentHarness
           </span>
           <ProjectSwitcher projects={projects} />
+          {project && <RepoPicker project={project} onUpdated={projects.reload} />}
         </div>
         <div className="app-header-right">
           <button
@@ -117,6 +170,16 @@ function App({ user, projects }: Props): JSX.Element {
           >
             Runs
           </button>
+          {project?.repo && (
+            <button
+              className={`panel-toggle ${rightPanel === 'changes' ? 'on' : ''}`}
+              onClick={() => toggleRight('changes')}
+              title="Toggle the changes panel (the session branch's diff)"
+              aria-pressed={rightPanel === 'changes'}
+            >
+              Changes
+            </button>
+          )}
           <button
             className={`panel-toggle ${rightPanel === 'docs' ? 'on' : ''}`}
             onClick={() => toggleRight('docs')}
@@ -140,14 +203,31 @@ function App({ user, projects }: Props): JSX.Element {
             onCollapse={() => setShowHistory(false)}
           />
         )}
-        <ChatPanel
-          sessionId={activeId}
-          session={session}
-          onIndexed={documents.refresh}
-          onOpenSource={openSource}
-        />
+        {project && (
+          <ChatPanel
+            sessionId={activeId}
+            session={session}
+            project={project}
+            branch={meta?.work_branch ?? null}
+            baseBranch={meta?.base_branch ?? project.default_branch}
+            mode={mode}
+            model={model}
+            onModeChange={changeMode}
+            onModelChange={changeModel}
+            sync={sync}
+            onIndexed={documents.refresh}
+            onOpenSource={openSource}
+          />
+        )}
         {rightPanel === 'trace' && (
           <TracePanel runs={session.view.runs} onCollapse={() => setRightPanel(null)} />
+        )}
+        {rightPanel === 'changes' && project?.repo && (
+          <ChangesPanel
+            sessionId={meta?.id ?? null}
+            refreshKey={session.view.git?.sha ?? ''}
+            onCollapse={() => setRightPanel(null)}
+          />
         )}
         {rightPanel === 'docs' && (
           <DocsPanel

@@ -9,6 +9,8 @@ members = [
     "packages/rag",
     "packages/mcp",
     "packages/telemetry",
+    "packages/sandbox",
+    "packages/github",
 ]
 
 # ── shared tool config (applies to the whole workspace) ────────────────────

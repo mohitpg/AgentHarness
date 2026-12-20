@@ -5,8 +5,9 @@
 
 import type { AttachmentRef, SessionEvent, TodoItem, ToolCallPayload } from '../types'
 
-export type ToolStatus = 'running' | 'done' | 'error'
-export type RunStatus = 'running' | 'succeeded' | 'failed' | 'cancelled'
+// 'awaiting': the agent asked for approval and is waiting for the user.
+export type ToolStatus = 'running' | 'awaiting' | 'done' | 'error'
+export type RunStatus = 'running' | 'succeeded' | 'failed' | 'cancelled' | 'awaiting_input'
 
 export interface ToolItem {
   callId: string
@@ -44,7 +45,47 @@ export interface RunNoteItem {
   error?: string
 }
 
-export type TimelineItem = UserItem | AssistantItem | RunNoteItem
+// A git event worth showing in the timeline (merged your commits, a conflict
+// the agent must resolve, a push that failed).
+export interface GitNoteItem {
+  kind: 'git'
+  key: string
+  status: string
+  text: string
+}
+
+export type TimelineItem = UserItem | AssistantItem | RunNoteItem | GitNoteItem
+
+export interface PendingApproval {
+  callId: string
+  name: string
+  arguments: string
+  reason: string
+}
+
+export interface PendingQuestion {
+  callId: string
+  question: string
+  options: string[]
+}
+
+export interface GitState {
+  branch: string
+  sha: string
+  commits: number
+  at: string | null
+}
+
+export interface PullRequest {
+  url: string
+  number: number
+  title: string
+}
+
+export interface SandboxState {
+  status: string
+  detail?: string
+}
 
 export interface RunTrace {
   runId: string
@@ -65,16 +106,30 @@ export interface SessionView {
   lastSeq: number
   items: TimelineItem[]
   running: boolean
+  // The last run parked waiting for an approval or an answer.
+  awaiting: boolean
   todos: TodoItem[]
   runs: RunTrace[]
+  approvals: PendingApproval[]
+  question: PendingQuestion | null
+  // The agent's last push of the session branch, and its PR.
+  git: GitState | null
+  pr: PullRequest | null
+  sandbox: SandboxState | null
 }
 
 export const emptySession: SessionView = {
   lastSeq: 0,
   items: [],
   running: false,
+  awaiting: false,
   todos: [],
   runs: [],
+  approvals: [],
+  question: null,
+  git: null,
+  pr: null,
+  sandbox: null,
 }
 
 function str(value: unknown, fallback = ''): string {
@@ -116,6 +171,18 @@ const REASON_TEXT: Record<string, string> = {
   repeated_calls: 'Stopped: the agent kept repeating the same tool call.',
 }
 
+function gitNoteText(p: Record<string, unknown>): string {
+  const files = Array.isArray(p.files) ? (p.files as string[]).join(', ') : ''
+  switch (p.status) {
+    case 'merged':
+      return 'Merged your latest commits into the session branch.'
+    case 'conflict':
+      return `Merging your commits hit conflicts${files ? ` in ${files}` : ''}; the agent is resolving them.`
+    default:
+      return `Git: ${str(p.detail, 'something went wrong')}`
+  }
+}
+
 export function runNoteText(note: RunNoteItem): string {
   if (note.status === 'failed') return `Run failed${note.error ? `: ${note.error}` : '.'}`
   return REASON_TEXT[note.reason ?? ''] ?? `Run ${note.status}.`
@@ -140,8 +207,11 @@ export function applyEvent(state: SessionView, ev: SessionEvent): SessionView {
           attachments: (p.attachments as AttachmentRef[] | undefined) ?? [],
         },
       ]
-      // A run is queued for it, or the active run picks it up.
+      // A run is queued for it, or the active run picks it up. It also
+      // answers a pending ask_user question.
       next.running = true
+      next.awaiting = false
+      next.question = null
       break
     }
 
@@ -219,6 +289,59 @@ export function applyEvent(state: SessionView, ev: SessionEvent): SessionView {
         ...r,
         tools: r.tools.map((t) => (t.callId === callId ? { ...t, ...patch } : t)),
       }))
+      next.approvals = state.approvals.filter((a) => a.callId !== callId)
+      if (state.question?.callId === callId) next.question = null
+      break
+    }
+
+    case 'approval.requested': {
+      const callId = str(p.call_id)
+      if (!state.approvals.some((a) => a.callId === callId)) {
+        next.approvals = [
+          ...state.approvals,
+          { callId, name: str(p.name), arguments: str(p.arguments, '{}'), reason: str(p.reason) },
+        ]
+      }
+      next.items = patchTool(state.items, callId, { status: 'awaiting' })
+      break
+    }
+
+    case 'approval.resolved': {
+      const callId = str(p.call_id)
+      next.approvals = state.approvals.filter((a) => a.callId !== callId)
+      next.items = patchTool(state.items, callId, { status: 'running' })
+      break
+    }
+
+    case 'input.requested': {
+      next.question = {
+        callId: str(p.call_id),
+        question: str(p.question),
+        options: Array.isArray(p.options) ? (p.options as string[]) : [],
+      }
+      break
+    }
+
+    case 'sandbox.status': {
+      next.sandbox = { status: str(p.status), detail: typeof p.detail === 'string' ? p.detail : undefined }
+      break
+    }
+
+    case 'git.pushed': {
+      next.git = { branch: str(p.branch), sha: str(p.sha), commits: num(p.commits), at: ev.created_at }
+      break
+    }
+
+    case 'pr.opened': {
+      next.pr = { url: str(p.url), number: num(p.number), title: str(p.title) }
+      break
+    }
+
+    case 'git.sync': {
+      next.items = [
+        ...state.items,
+        { kind: 'git', key: `g${ev.seq}`, status: str(p.status), text: gitNoteText(p) },
+      ]
       break
     }
 
@@ -229,6 +352,7 @@ export function applyEvent(state: SessionView, ev: SessionEvent): SessionView {
 
     case 'run.started': {
       next.running = true
+      next.awaiting = false
       if (ev.run_id && !state.runs.some((r) => r.runId === ev.run_id)) {
         next.runs = [
           ...state.runs,
@@ -261,14 +385,31 @@ export function applyEvent(state: SessionView, ev: SessionEvent): SessionView {
       const reason = typeof p.reason === 'string' ? p.reason : undefined
       const error = typeof p.error === 'string' ? p.error : undefined
       next.running = false
+      if (status === 'awaiting_input') {
+        // Parked: the approval / question stays open until the user answers.
+        next.awaiting = true
+        next.items = state.items.map((item) =>
+          item.kind === 'assistant' && item.streaming ? { ...item, streaming: false } : item,
+        )
+        next.runs = updateRun(state.runs, ev.run_id, (r) => ({
+          ...r, status, reason, finishedAt: ev.created_at,
+        }))
+        break
+      }
+      next.awaiting = false
+      next.approvals = []
+      next.question = null
       // Close anything still open: drafts stop streaming, unanswered tools fail.
       next.items = state.items.map((item) =>
-        item.kind === 'assistant' && (item.streaming || item.tools.some((t) => t.status === 'running'))
+        item.kind === 'assistant' &&
+        (item.streaming || item.tools.some((t) => t.status === 'running' || t.status === 'awaiting'))
           ? {
               ...item,
               streaming: false,
               tools: item.tools.map((t) =>
-                t.status === 'running' ? { ...t, status: 'error' as const, output: 'Not finished.' } : t,
+                t.status === 'running' || t.status === 'awaiting'
+                  ? { ...t, status: 'error' as const, output: 'Not finished.' }
+                  : t,
               ),
             }
           : item,

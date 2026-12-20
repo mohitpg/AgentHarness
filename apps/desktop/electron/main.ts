@@ -1,8 +1,10 @@
-import { app, BrowserWindow, ipcMain, net, protocol } from 'electron'
+import { app, BrowserWindow, ipcMain, net, protocol, shell } from 'electron'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import path from 'node:path'
 
 import * as auth from './auth'
+import * as gitsync from './gitsync'
+import type { AttachPrep } from './gitsync-types'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -59,9 +61,11 @@ function createWindow() {
     },
   })
 
-  // Test active push message to Renderer-process.
-  win.webContents.on('did-finish-load', () => {
-    win?.webContents.send('main-process-message', (new Date).toLocaleString())
+  // Links (PRs, GitHub pages, the App install flow) open in the system
+  // browser, never in a new Electron window.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (isWebUrl(url)) void shell.openExternal(url)
+    return { action: 'deny' }
   })
 
   if (VITE_DEV_SERVER_URL) {
@@ -94,6 +98,50 @@ app.on('activate', () => {
 ipcMain.handle('auth:login', () => auth.login())
 ipcMain.handle('auth:refresh', () => auth.refresh())
 ipcMain.handle('auth:logout', () => auth.logout())
+
+function isWebUrl(url: string): boolean {
+  try {
+    return new URL(url).protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+ipcMain.handle('shell:openExternal', (_e, url: unknown) => {
+  if (typeof url !== 'string' || !isWebUrl(url)) throw new Error('Only https links can be opened')
+  return shell.openExternal(url)
+})
+
+// Git sync with a local clone (see ./gitsync.ts). Every argument is checked:
+// the renderer is not trusted to pass well-formed values.
+function text(value: unknown, name: string): string {
+  if (typeof value !== 'string' || !value || value.length > 500) throw new Error(`bad ${name}`)
+  return value
+}
+
+ipcMain.handle('gitsync:get', (_e, projectId: unknown) => gitsync.getLink(text(projectId, 'projectId')))
+ipcMain.handle('gitsync:link', (_e, projectId: unknown, repo: unknown) =>
+  gitsync.link(text(projectId, 'projectId'), text(repo, 'repo')),
+)
+ipcMain.handle('gitsync:unlink', (_e, projectId: unknown) => gitsync.unlink(text(projectId, 'projectId')))
+ipcMain.handle('gitsync:detach', (_e, projectId: unknown) => gitsync.detach(text(projectId, 'projectId')))
+ipcMain.handle(
+  'gitsync:attach',
+  (_e, projectId: unknown, sessionId: unknown, branch: unknown, base: unknown, prep: unknown) => {
+    const how: AttachPrep | undefined = prep === 'commit' || prep === 'stash' ? prep : undefined
+    const name = text(branch, 'branch')
+    if (!name.startsWith('agentharness/')) throw new Error('not a session branch')
+    return gitsync.attach(text(projectId, 'projectId'), text(sessionId, 'sessionId'), name, text(base, 'base'), how)
+  },
+)
+ipcMain.handle('gitsync:status', (_e, projectId: unknown) => gitsync.status(text(projectId, 'projectId')))
+ipcMain.handle('gitsync:pull', (_e, projectId: unknown) => gitsync.pull(text(projectId, 'projectId')))
+ipcMain.handle('gitsync:commitAll', (_e, projectId: unknown, message: unknown) =>
+  gitsync.commitAll(text(projectId, 'projectId'), typeof message === 'string' ? message.slice(0, 2000) : ''),
+)
+ipcMain.handle('gitsync:pushForMerge', (_e, projectId: unknown) =>
+  gitsync.pushForMerge(text(projectId, 'projectId')),
+)
 
 app.whenReady().then(() => {
   protocol.handle(APP_SCHEME, serveRenderer)

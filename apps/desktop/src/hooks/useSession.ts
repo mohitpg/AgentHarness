@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 
-import { interruptSession, openEventStream, postMessage } from '../lib/api'
+import {
+  answerApproval,
+  interruptSession,
+  openEventStream,
+  postMessage,
+  type DraftSettings,
+} from '../lib/api'
 import { applyEvent, emptySession, type SessionView } from '../lib/session'
 import type { SessionEvent } from '../types'
 
@@ -13,6 +19,8 @@ export interface UseSession {
   error: string | null
   send: (content: string, attachmentIds?: string[]) => Promise<void>
   stop: () => Promise<void>
+  // Answer a tool call the agent is waiting on.
+  approve: (callId: string, decision: 'allow' | 'deny', remember?: boolean) => Promise<void>
 }
 
 export interface UseSessionOptions {
@@ -21,6 +29,8 @@ export interface UseSessionOptions {
   isDraft?: boolean
   // Called once the draft's first message has been accepted.
   onPersisted?: () => void
+  // Model and permission mode a draft is created with.
+  draftSettings?: DraftSettings
 }
 
 type Action = { type: 'reset' } | { type: 'event'; event: SessionEvent }
@@ -69,6 +79,8 @@ export function useSession(sessionId: string | null, opts: UseSessionOptions = {
   isDraftRef.current = opts.isDraft ?? false
   const onPersistedRef = useRef(opts.onPersisted)
   onPersistedRef.current = opts.onPersisted
+  const draftSettingsRef = useRef(opts.draftSettings)
+  draftSettingsRef.current = opts.draftSettings
 
   useEffect(() => {
     dispatch({ type: 'reset' })
@@ -127,7 +139,12 @@ export function useSession(sessionId: string | null, opts: UseSessionOptions = {
       if (!sessionId) return
       setError(null)
       try {
-        await postMessage(sessionId, content, attachmentIds)
+        await postMessage(
+          sessionId,
+          content,
+          attachmentIds,
+          isDraftRef.current ? draftSettingsRef.current : undefined,
+        )
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to send')
         throw err
@@ -150,5 +167,17 @@ export function useSession(sessionId: string | null, opts: UseSessionOptions = {
     }
   }, [sessionId])
 
-  return { view, connected, running: view.running, error, send, stop }
+  const approve = useCallback(
+    async (callId: string, decision: 'allow' | 'deny', remember = false): Promise<void> => {
+      if (!sessionId) return
+      try {
+        await answerApproval(sessionId, callId, decision, remember)
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to answer')
+      }
+    },
+    [sessionId],
+  )
+
+  return { view, connected, running: view.running, error, send, stop, approve }
 }

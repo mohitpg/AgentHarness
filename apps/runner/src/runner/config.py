@@ -43,6 +43,9 @@ class RunnerSettings(BaseSettings):
     run_max_turns: int = 40
     run_max_cost_usd: float = 2.0
     run_max_seconds: float = 1800
+    # How long a run waits for an approval or an ask_user answer before it
+    # parks as awaiting_input and frees its slot.
+    input_timeout_seconds: float = 600
 
     # ── Tools ────────────────────────────────────────────────────────────────
     serper_api_key: str = ""
@@ -58,6 +61,27 @@ class RunnerSettings(BaseSettings):
 
     # Staging dir the API writes attachments to (shared host or volume).
     attachment_dir: str = ""
+
+    # ── Sandbox (repo sessions) ───────────────────────────────────────────────
+    # none: repo sessions are refused with a clear message; docker: one hardened
+    # container per session on this machine's Docker; memory: tests only.
+    sandbox_provider: str = "none"
+    sandbox_image: str = "agentharness-sandbox:latest"
+    sandbox_cpus: float = 2.0
+    sandbox_memory: str = "4g"
+    sandbox_pids: int = 512
+    sandbox_network: str = "bridge"
+    # Egress proxy for network_mode=allowlist (empty: no proxy yet).
+    sandbox_proxy_url: str = ""
+    # The API as the sandbox sees it, for the git proxy remote.
+    sandbox_git_base_url: str = "http://host.docker.internal:8000"
+
+    # ── Git proxy tokens + GitHub App (same values as the API) ───────────────
+    secret_key: str = "CHANGE_ME_IN_PRODUCTION"
+    github_app_id: str = ""
+    github_app_slug: str = ""
+    github_app_private_key: str = ""
+    github_app_private_key_path: str = ""
 
     @property
     def attachment_path(self) -> Path:

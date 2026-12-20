@@ -18,13 +18,24 @@ from telemetry import setup_telemetry  # noqa: E402
 from api.config import get_settings  # noqa: E402
 from api.db.redis import redis_client  # noqa: E402
 from api.db.session import engine  # noqa: E402
-from api.routers import attachments, auth, health, projects, rag, sessions  # noqa: E402
+from api.routers import (  # noqa: E402
+    attachments,
+    auth,
+    github,
+    gitproxy,
+    health,
+    models,
+    projects,
+    rag,
+    sessions,
+)
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
 
-# Not traced as HTTP requests: probes, and the long-lived event streams.
-_UNTRACED_URLS = "/health,/sessions/[^/]+/events"
+# Not traced as HTTP requests: probes, the long-lived event streams, and git
+# traffic from sandboxes.
+_UNTRACED_URLS = "/health,/sessions/[^/]+/events,/git/"
 
 
 def _warn_on_insecure_config() -> None:
@@ -72,3 +83,7 @@ app.include_router(projects.router, prefix="/projects", tags=["projects"])
 app.include_router(sessions.router, prefix="/sessions", tags=["sessions"])
 app.include_router(attachments.router, prefix="/attachments", tags=["attachments"])
 app.include_router(rag.router, prefix="/rag", tags=["rag"])
+app.include_router(models.router, prefix="/models", tags=["models"])
+app.include_router(github.router, prefix="/github", tags=["github"])
+# Called by sandboxes with a session-scoped token, not by the desktop.
+app.include_router(gitproxy.router, prefix="/git", tags=["git"], include_in_schema=False)

@@ -8,6 +8,7 @@ ORM models.
                           and LangGraph checkpoints); primary key (session_id, seq)
   runs                    the job queue: agent turns, document indexing, GC
   attachments             files attached to user messages (replaces `images`)
+  github_installations    GitHub App installations a user has connected
 
 `rag_documents` / `rag_chunks` are owned by `packages/rag` through raw SQL and
 created by the migration, not declared here.
@@ -85,9 +86,11 @@ class Project(Base, TimestampMixin):
     id: Mapped[uuid.UUID] = _uuid_pk()
     owner_id: Mapped[uuid.UUID] = _owner("users")
     name: Mapped[str] = mapped_column(String(255), nullable=False)
-    # GitHub repo ("owner/name") and its default branch
+    # GitHub repo ("owner/name"), its default branch, and the App installation
+    # that grants access to it (github_installations.installation_id).
     repo: Mapped[str | None] = mapped_column(String(255), nullable=True)
     default_branch: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    installation_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     # Extra system-prompt text for every session in the project.
     instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
     setup_script: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -95,6 +98,10 @@ class Project(Base, TimestampMixin):
     network_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="allowlist")
     # Fernet-encrypted JSON of env vars for the sandbox (CREDENTIALS_KEY).
     env_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Allow/ask/deny rules over the permission mode: [{tool, action, pattern?}].
+    permission_rules: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONType, nullable=False, default=list
+    )
 
 
 class AgentSession(Base, TimestampMixin):
@@ -141,7 +148,9 @@ class Event(Base):
 
 
 RUN_ACTIVE = ("queued", "running")
-RUN_TERMINAL = ("succeeded", "failed", "cancelled")
+# awaiting_input is not active: a parked run holds no slot and doesn't block a
+# new run, which the user's answer queues.
+RUN_TERMINAL = ("succeeded", "failed", "cancelled", "awaiting_input")
 
 
 class Run(Base):
@@ -204,3 +213,20 @@ class Attachment(Base, TimestampMixin):
     content_type: Mapped[str] = mapped_column(String(128), nullable=False)
     path: Mapped[str] = mapped_column(Text, nullable=False)
     byte_size: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class GitHubInstallation(Base, TimestampMixin):
+    """A GitHub App installation the user proved they can access."""
+
+    __tablename__ = "github_installations"
+    __table_args__ = (
+        Index("uq_github_installations_user_installation", "user_id", "installation_id",
+              unique=True),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    user_id: Mapped[uuid.UUID] = _owner("users")
+    installation_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    account_login: Mapped[str] = mapped_column(String(255), nullable=False)
+    # User | Organization
+    account_type: Mapped[str] = mapped_column(String(32), nullable=False, default="User")

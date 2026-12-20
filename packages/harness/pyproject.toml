@@ -7,6 +7,7 @@ dependencies = [
     "openai>=1.60",              # OpenRouter speaks the OpenAI chat API
     "httpx>=0.27",
     "agentharness-schemas",
+    "agentharness-sandbox",
     "agentharness-telemetry",
 ]
 
@@ -25,4 +26,5 @@ packages = ["src/harness"]
 
 [tool.uv.sources]
 agentharness-schemas = { workspace = true }
+agentharness-sandbox = { workspace = true }
 agentharness-telemetry = { workspace = true }

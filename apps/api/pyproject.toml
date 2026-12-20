@@ -15,6 +15,8 @@ dependencies = [
     "agentharness-schemas",
     "agentharness-store",
     "agentharness-rag",
+    "agentharness-github",              # GitHub App: repos, compare, git proxy tokens
+    "httpx>=0.27",                      # git proxy + OpenRouter model list
     "agentharness-telemetry",           # OpenTelemetry → OpenObserve
 ]
 
@@ -43,4 +45,5 @@ testpaths = ["tests"]
 agentharness-schemas = { workspace = true }
 agentharness-store = { workspace = true }
 agentharness-rag = { workspace = true }
+agentharness-github = { workspace = true }
 agentharness-telemetry = { workspace = true }

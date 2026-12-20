@@ -30,6 +30,8 @@ COPY packages/harness/pyproject.toml packages/harness/
 COPY packages/rag/pyproject.toml packages/rag/
 COPY packages/mcp/pyproject.toml packages/mcp/
 COPY packages/telemetry/pyproject.toml packages/telemetry/
+COPY packages/sandbox/pyproject.toml packages/sandbox/
+COPY packages/github/pyproject.toml packages/github/
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-install-workspace --package "$PACKAGE"
 

@@ -13,6 +13,12 @@ partial unique index turns into a no-op while one is active. Either the API
 commits first, and the finishing runner sees the message and keeps going, or
 the run finishes first, and the API's insert succeeds and queues a new run. No
 message is left unanswered.
+
+A run whose agent waited too long for an approval or an answer finishes as
+`awaiting_input`: it frees its slot, and the session shows it is waiting. The
+answer (POST /approvals or /messages) queues a new run, which rebuilds from the
+log. The same row lock covers the race where the answer lands while the run is
+parking: the finishing runner sees it and keeps going instead.
 """
 
 from __future__ import annotations
@@ -186,15 +192,17 @@ async def retry_later(db: AsyncSession, lease: Lease, error: str) -> str:
 
 
 async def has_unseen_user_message(
-    db: AsyncSession, session_id: uuid.UUID, seen_seq: int
+    db: AsyncSession, session_id: uuid.UUID, seen_seq: int, *, approvals: bool = False
 ) -> bool:
+    """A user message (or, with ``approvals``, an approval answer) past ``seen_seq``."""
+    types = ["user.message", "approval.resolved"] if approvals else ["user.message"]
     return bool(
         await db.scalar(
             select(
                 exists().where(
                     Event.session_id == session_id,
                     Event.seq > seen_seq,
-                    Event.type == "user.message",
+                    Event.type.in_(types),
                 )
             )
         )
@@ -222,7 +230,9 @@ async def finish_agent_run(
     await db.execute(
         select(AgentSession.id).where(AgentSession.id == session_id).with_for_update()
     )
-    if status == "succeeded" and await has_unseen_user_message(db, session_id, seen_seq):
+    if status in ("succeeded", "awaiting_input") and await has_unseen_user_message(
+        db, session_id, seen_seq, approvals=status == "awaiting_input"
+    ):
         return None
     payload: dict[str, Any] = {"status": status}
     if reason:
@@ -233,7 +243,8 @@ async def finish_agent_run(
         db, session_id, "run.finished", payload, run_id=lease.run_id, lease=lease
     )
     await finish(db, lease, status, error=error)
-    await set_session_status(db, session_id, "error" if status == "failed" else "idle")
+    session_status = {"failed": "error", "awaiting_input": "awaiting_input"}.get(status, "idle")
+    await set_session_status(db, session_id, session_status)
     return event
 
 

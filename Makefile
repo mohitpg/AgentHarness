@@ -2,7 +2,7 @@
 
 .PHONY: help infra-up infra-down infra-logs infra-reset \
         install install-hooks migrate migrate-new migrate-down \
-        api-dev runner-dev desktop-dev \
+        api-dev runner-dev desktop-dev sandbox-image \
         lint lint-fix typecheck test test-cov \
         clean
 
@@ -55,6 +55,9 @@ runner-dev: ## Run a runner (claims queued agent and indexing runs). Start more 
 
 desktop-dev: ## Run Electron + Vite dev (hot-reload)
 	cd apps/desktop && npm run dev
+
+sandbox-image: ## Build the per-session sandbox image (needed with SANDBOX_PROVIDER=docker)
+	docker build -f infra/docker/sandbox.Dockerfile -t agentharness-sandbox:latest .
 
 # ── Quality ────────────────────────────────────────────────────────────────────
 lint: ## Run ruff check + format-check + eslint

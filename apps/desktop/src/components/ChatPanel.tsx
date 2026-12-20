@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 
+import type { UseGitSync } from '../hooks/useGitSync'
 import type { UseSession } from '../hooks/useSession'
 import { listDocuments, uploadAttachment, uploadDocument } from '../lib/api'
 import { fileToDataUri, type Attachment } from '../lib/images'
-import type { RagDocument } from '../types'
+import type { PermissionMode, Project, RagDocument } from '../types'
+import ApprovalBar from './ApprovalBar'
 import Dropdown from './Dropdown'
-import { AssistantMessage, RunNote, UserMessage } from './MessageContent'
+import { AssistantMessage, GitNote, RunNote, UserMessage } from './MessageContent'
+import SessionBar from './SessionBar'
+import { ModelPicker, ModePicker } from './SessionControls'
 
 const IMAGE_ACCEPT = 'image/png,image/jpeg,image/gif,image/webp,image/bmp'
 const DOC_ACCEPT =
@@ -22,6 +26,15 @@ function newLocalId(): string {
 interface Props {
   sessionId: string | null
   session: UseSession
+  project: Project
+  // The session's branch (repo projects; null for a draft until its first message).
+  branch: string | null
+  baseBranch: string | null
+  mode: PermissionMode
+  model: string | null
+  onModeChange: (mode: PermissionMode) => void
+  onModelChange: (model: string | null) => void
+  sync: UseGitSync
   // Called when an upload finishes indexing, so the Sources panel can refresh.
   onIndexed?: () => void
   // Called when a citation in an answer is clicked (filename of the source).
@@ -48,8 +61,21 @@ async function pollDocument(id: string, onTick: (d: RagDocument) => void): Promi
   }
 }
 
-export default function ChatPanel({ sessionId, session, onIndexed, onOpenSource }: Props): JSX.Element {
-  const { view, running, error, send, stop } = session
+export default function ChatPanel({
+  sessionId,
+  session,
+  project,
+  branch,
+  baseBranch,
+  mode,
+  model,
+  onModeChange,
+  onModelChange,
+  sync,
+  onIndexed,
+  onOpenSource,
+}: Props): JSX.Element {
+  const { view, running, error, send, stop, approve } = session
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
   const [upload, setUpload] = useState<UploadState>({ kind: 'idle' })
@@ -96,13 +122,20 @@ export default function ChatPanel({ sessionId, session, onIndexed, onOpenSource 
     !attachments.some((a) => a.status === 'error') &&
     (input.trim().length > 0 || attachments.length > 0)
 
+  // Uncommitted edits in the linked folder: the agent only sees commits.
+  const uncommitted = sync.following ? (sync.status?.dirtyFiles ?? []) : []
+
   // Sending while the agent works is allowed: the message steers the run.
-  const submit = async (): Promise<void> => {
+  const submit = async (commitFirst = false): Promise<void> => {
     if (!canSend) return
     const ids = attachments.flatMap((a) => (a.id ? [a.id] : []))
     const text = input
     setSending(true)
     try {
+      if (commitFirst) {
+        const subject = text.trim().split('\n')[0]?.slice(0, 60) || 'Changes for the agent'
+        await sync.commitAll(subject)
+      }
       await send(text, ids)
       setInput('')
       setAttachments([])
@@ -207,9 +240,20 @@ export default function ChatPanel({ sessionId, session, onIndexed, onOpenSource 
 
   return (
     <section className="chat">
+      {project.repo && (
+        <SessionBar
+          repo={project.repo}
+          branch={branch}
+          base={baseBranch}
+          view={view}
+          sync={sync}
+          onAskAgent={(text) => send(text)}
+        />
+      )}
       <div className="messages" ref={scrollRef} onScroll={onScroll}>
         {view.items.map((item) => {
           if (item.kind === 'run') return <RunNote key={item.key} item={item} />
+          if (item.kind === 'git') return <GitNote key={item.key} item={item} />
           return (
             <div key={item.key} className={`message ${item.kind}`}>
               <div className="message-role">{item.kind}</div>
@@ -223,8 +267,20 @@ export default function ChatPanel({ sessionId, session, onIndexed, onOpenSource 
             </div>
           )
         })}
-        {waiting && <div className="run-working">Working…</div>}
+        {waiting && (
+          <div className="run-working">
+            {view.sandbox?.status === 'preparing' ? 'Preparing the sandbox…' : 'Working…'}
+          </div>
+        )}
       </div>
+
+      <ApprovalBar
+        approvals={view.approvals}
+        question={view.question}
+        parked={view.awaiting}
+        onApprove={approve}
+        onAnswer={(text) => send(text)}
+      />
 
       {todos.length > 0 && (
         <div className="todo-panel">
@@ -256,6 +312,20 @@ export default function ChatPanel({ sessionId, session, onIndexed, onOpenSource 
       )}
 
       <div className="composer">
+        {uncommitted.length > 0 && (
+          <div className="uncommitted-note">
+            {uncommitted.length} uncommitted file{uncommitted.length === 1 ? '' : 's'} won't be seen
+            by the agent.
+            <button
+              type="button"
+              disabled={!canSend || sync.busy}
+              onClick={() => void submit(true)}
+              title="Commit everything in the folder, push it, then send the message"
+            >
+              Commit and send
+            </button>
+          </div>
+        )}
         <input ref={docRef} type="file" accept={DOC_ACCEPT} style={{ display: 'none' }} onChange={onFileSelected} />
         <input
           ref={imageRef}
@@ -365,6 +435,11 @@ export default function ChatPanel({ sessionId, session, onIndexed, onOpenSource 
           <button onClick={() => void submit()} disabled={!canSend}>
             {sending ? '…' : 'Send'}
           </button>
+        </div>
+        <div className="composer-controls">
+          <ModePicker mode={mode} onChange={onModeChange} />
+          <ModelPicker model={model} onChange={onModelChange} />
+          {mode === 'plan' && <span className="composer-hint">Plan mode: the agent only reads.</span>}
         </div>
         {error && <div className="composer-error">⚠ {error}</div>}
       </div>

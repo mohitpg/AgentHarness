@@ -8,17 +8,27 @@ The agent loop over an append-only event log.
 It stops when the model answers without tool calls (and no user message
 arrived meanwhile), on cancel, or at a turn, cost or time limit. Between steps
 it pulls new events from the log, so a user message sent mid-run steers the
-next step.
+next step, and `before_step` lets the runner react to them (merging commits the
+user pushed).
+
+Permissions: before a call runs, the `PermissionPolicy` allows, refuses or
+asks. Asking appends `approval.requested` and waits for the API to append
+`approval.resolved`. A user message sent instead of an answer counts as "no".
+`ask_user` works the same way, answered by the user's next message. If nobody
+answers within `input_timeout`, the loop parks: it returns `awaiting_input`,
+the runner frees its slot, and answering queues a new run that picks up here.
 
 The loop holds no state the log doesn't: `AgentLoop` can be rebuilt from the
-events at any point. On a rebuild, tool calls left unanswered by a crash are
-resolved first: read-only calls are re-run, mutating calls get an
-"interrupted" result so the model checks state before retrying.
+events at any point. On a rebuild, tool calls left unanswered are resolved
+first: read-only calls are re-run, approved calls that never started run now,
+calls still waiting for an answer wait again, and mutating calls that may have
+started get an "interrupted" result so the model checks state before retrying.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
 from collections.abc import Awaitable, Callable
@@ -27,7 +37,8 @@ from typing import Any, Protocol
 
 from schemas import EventType, SessionEvent
 
-from harness.context import build_messages, call_signature, pending_tool_calls
+from harness.context import approval_state, build_messages, call_signature, pending_tool_calls
+from harness.permissions import PermissionPolicy
 from harness.provider import (
     Delta,
     ModelProvider,
@@ -46,6 +57,17 @@ INTERRUPTED = (
     "have taken effect: check the current state before retrying."
 )
 CANCELLED = "Not run: the user stopped the agent."
+DENIED = "Not run: the user denied this action. Don't retry it; adjust your approach or ask."
+SUPERSEDED = (
+    "Not run: the user sent a new message instead of approving it. Read their message and "
+    "follow it."
+)
+ANSWERED = "The user answered in the message that follows."
+ASK_USER = "ask_user"
+
+
+class Parked(Exception):
+    """Nobody answered in time: end the run as awaiting_input."""
 
 
 class EventSink(Protocol):
@@ -72,14 +94,18 @@ class LoopLimits:
 
 @dataclass
 class LoopOutcome:
-    status: str  # succeeded | cancelled
-    reason: str  # done | cancelled | turn_limit | cost_limit | time_limit | repeated_calls
+    status: str  # succeeded | cancelled | awaiting_input
+    # done | cancelled | awaiting_input | turn_limit | cost_limit | time_limit | repeated_calls
+    reason: str
     seen_seq: int
     turns: int = 0
     usage: Usage = field(default_factory=Usage)
 
 
 ImageResolver = Callable[[list[SessionEvent]], Awaitable[dict[str, str]]]
+# Called before each model call with the events that arrived since the last
+# one (not the loop's own). May append events; the loop reads them after.
+StepHook = Callable[[list[SessionEvent]], Awaitable[None]]
 
 
 class AgentLoop:
@@ -98,6 +124,10 @@ class AgentLoop:
         offer_tools: bool = True,
         resolve_images: ImageResolver | None = None,
         agent_id: str = "main",
+        policy: PermissionPolicy | None = None,
+        before_step: StepHook | None = None,
+        input_timeout: float = 600.0,
+        poll_seconds: float = 1.0,
     ) -> None:
         self.provider = provider
         self.sink = sink
@@ -111,10 +141,15 @@ class AgentLoop:
         self.offer_tools = offer_tools and len(tools) > 0
         self.resolve_images = resolve_images
         self.agent_id = agent_id
+        self.policy = policy or PermissionPolicy(mode="auto")
+        self.before_step = before_step
+        self.input_timeout = input_timeout
+        self.poll_seconds = poll_seconds
         # Seqs already in `events`, and how far the log has been read. Our own
         # appends don't move the cursor: a user message can land between them.
         self._known = {e.seq for e in self.events if e.seq is not None}
         self._cursor = max(self._known, default=0)
+        self._arrived: list[SessionEvent] = []
         self.turns = 0
         self.usage = Usage()
         self._repeats: dict[str, int] = {}
@@ -122,11 +157,22 @@ class AgentLoop:
 
     # ── public ────────────────────────────────────────────────────────────────
     async def run(self, cancel: asyncio.Event) -> LoopOutcome:
+        try:
+            return await self._run(cancel)
+        except Parked:
+            return self._outcome("awaiting_input", "awaiting_input")
+
+    async def _run(self, cancel: asyncio.Event) -> LoopOutcome:
         await self._resolve_pending(cancel)
         while True:
             if cancel.is_set():
                 return self._outcome("cancelled", "cancelled")
             await self._pull()
+            arrived, self._arrived = self._arrived, []
+            if self.before_step is not None and arrived:
+                await self.before_step(arrived)
+                await self._pull()
+                self._arrived.clear()
             limit = self._limit_reached()
             if limit:
                 return self._outcome("succeeded", limit)
@@ -138,7 +184,7 @@ class AgentLoop:
             if not response.tool_calls:
                 # Steering: a user message that arrived while the model was
                 # answering gets its own reply before the run ends.
-                if await self._pull():
+                if _has_user_message(await self._pull()):
                     continue
                 return self._outcome("succeeded", "done")
 
@@ -152,24 +198,30 @@ class AgentLoop:
         """Every event up to here is in `events` (and so in the next context)."""
         return self._cursor
 
-    async def _pull(self) -> bool:
-        """Read the log past the cursor. True if a new user message arrived."""
+    async def _pull(self) -> list[SessionEvent]:
+        """Read the log past the cursor; returns the events new to the loop."""
         new = [e for e in await self.sink.fetch_new(self._cursor) if e.seq is not None]
         if not new:
-            return False
+            return []
         self._cursor = max(e.seq or 0 for e in new)
         fresh = [e for e in new if e.seq not in self._known]
         if not fresh:
-            return False
+            return []
         self._known.update(e.seq for e in fresh)
         self.events.extend(fresh)
         self.events.sort(key=lambda e: e.seq or 0)
-        return any(e.type == EventType.USER_MESSAGE for e in fresh)
+        self._arrived.extend(fresh)
+        return fresh
 
     def _record(self, event: SessionEvent) -> None:
         self.events.append(event)
         if event.seq is not None:
             self._known.add(event.seq)
+
+    async def _append(self, type: str, payload: dict[str, Any]) -> SessionEvent:
+        event = await self.sink.append(type, payload)
+        self._record(event)
+        return event
 
     def _limit_reached(self) -> str | None:
         if self.turns >= self.limits.max_turns:
@@ -209,17 +261,13 @@ class AgentLoop:
             stopper.cancel()
         if task not in done:
             task.cancel()
-            try:
+            with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
-            except (asyncio.CancelledError, Exception):
-                pass
             if partial.content:  # keep what the user already saw
-                self._record(
-                    await self.sink.append(
-                        EventType.ASSISTANT_MESSAGE,
-                        {"content": partial.content, "tool_calls": [], "model": self.model,
-                         "finish_reason": "cancelled", "usage": {}},
-                    )
+                await self._append(
+                    EventType.ASSISTANT_MESSAGE,
+                    {"content": partial.content, "tool_calls": [], "model": self.model,
+                     "finish_reason": "cancelled", "usage": {}},
                 )
             return None
 
@@ -261,8 +309,7 @@ class AgentLoop:
         # Batches: consecutive read-only calls together, each mutating call alone.
         batches: list[list[ToolCall]] = []
         for call in calls:
-            tool = self.tools.get(call.name)
-            read_only = tool is None or tool.read_only
+            read_only = self._is_read_only(call)
             if read_only and batches and all(self._is_read_only(c) for c in batches[-1]):
                 batches[-1].append(call)
             else:
@@ -273,16 +320,139 @@ class AgentLoop:
                 for call in batch:
                     await self._append_result(call, ToolResult(CANCELLED, True))
                 continue
+            # Permission checks (and any approvals) one call at a time, then
+            # the allowed calls of the batch together.
+            allowed: list[ToolCall] = []
+            for call in batch:
+                blocked = await self._gate(call, cancel)
+                if blocked is None:
+                    allowed.append(call)
+                else:
+                    await self._append_result(call, blocked)
             results = await asyncio.gather(
-                *(self._execute(c, repeats[call_signature(c)]) for c in batch)
+                *(self._execute(c, repeats[call_signature(c)]) for c in allowed)
             )
-            for call, result in zip(batch, results, strict=True):
+            for call, result in zip(allowed, results, strict=True):
                 await self._append_result(call, result)
         return None
 
     def _is_read_only(self, call: ToolCall) -> bool:
         tool = self.tools.get(call.name)
         return tool is None or tool.read_only
+
+    async def _gate(self, call: ToolCall, cancel: asyncio.Event) -> ToolResult | None:
+        """None if ``call`` may run now; otherwise the result to record instead.
+
+        ask_user is answered here, so it never reaches `_execute`.
+        """
+        tool = self.tools.get(call.name)
+        if tool is None:
+            return None  # _execute reports the unknown tool
+        if call.name == ASK_USER:
+            return await self._ask_user(call, cancel)
+        try:
+            args = parse_arguments(call.arguments)
+        except ValueError:
+            return None  # _execute reports the bad arguments
+        decision = self.policy.decide(tool, args)
+        if decision.action == "deny":
+            return ToolResult(decision.reason or "Not allowed.", True)
+        if decision.action == "ask":
+            await self._append(
+                EventType.APPROVAL_REQUESTED,
+                {"call_id": call.id, "name": call.name, "arguments": call.arguments,
+                 "reason": decision.reason},
+            )
+            return await self._await_approval(call, cancel)
+        return None
+
+    async def _await_approval(self, call: ToolCall, cancel: asyncio.Event) -> ToolResult | None:
+        found = self._approval_answer(call.id, self.events)
+        if found is None and self._user_spoke_since(EventType.APPROVAL_REQUESTED, call.id):
+            return ToolResult(SUPERSEDED, True)  # they moved on while the run was parked
+        while found is None:
+            outcome, fresh = await self._wait(cancel)
+            if outcome == "cancelled":
+                return ToolResult(CANCELLED, True)
+            found = self._approval_answer(call.id, fresh)
+            if found is None and outcome == "user_message":
+                return ToolResult(SUPERSEDED, True)
+        if found.get("decision") != "allow":
+            return ToolResult(DENIED, True)
+        if found.get("remember"):
+            self.policy.session_allowed.add(call.name)
+        # From here a crash means "may have run": don't re-run it blindly.
+        await self._append(EventType.TOOL_STARTED, {"call_id": call.id})
+        return None
+
+    def _user_spoke_since(self, type: str, call_id: str) -> bool:
+        """A user message came after the ``type`` event for ``call_id``."""
+        asked = next(
+            (e.seq for e in self.events
+             if e.type == type and str(e.payload.get("call_id")) == call_id),
+            None,
+        )
+        return asked is not None and any(
+            e.type == EventType.USER_MESSAGE and (e.seq or 0) > asked for e in self.events
+        )
+
+    @staticmethod
+    def _approval_answer(call_id: str, events: list[SessionEvent]) -> dict[str, Any] | None:
+        for event in events:
+            if (
+                event.type == EventType.APPROVAL_RESOLVED
+                and str(event.payload.get("call_id")) == call_id
+            ):
+                return event.payload
+        return None
+
+    async def _ask_user(self, call: ToolCall, cancel: asyncio.Event) -> ToolResult:
+        try:
+            args = parse_arguments(call.arguments)
+        except ValueError as exc:
+            return ToolResult(f"Invalid arguments: {exc}", True)
+        question = str(args.get("question") or "").strip()
+        if not question:
+            return ToolResult("question is required", True)
+        asked = any(
+            e.type == EventType.INPUT_REQUESTED and str(e.payload.get("call_id")) == call.id
+            for e in self.events
+        )
+        if not asked:
+            options = [str(o) for o in args.get("options") or []][:6]
+            await self._append(
+                EventType.INPUT_REQUESTED,
+                {"call_id": call.id, "question": question, "options": options},
+            )
+        # Answered already (the user replied while the run was parked)?
+        if self._user_spoke_since(EventType.INPUT_REQUESTED, call.id):
+            return ToolResult(ANSWERED)
+        while True:
+            outcome, _ = await self._wait(cancel)
+            if outcome == "cancelled":
+                return ToolResult(CANCELLED, True)
+            if outcome == "user_message":
+                return ToolResult(ANSWERED)
+
+    async def _wait(self, cancel: asyncio.Event) -> tuple[str, list[SessionEvent]]:
+        """Wait for new events. Returns ("event" | "user_message" | "cancelled", the
+        events that arrived). Raises `Parked` after `input_timeout` with nothing
+        relevant.
+        """
+        deadline = time.monotonic() + self.input_timeout
+        while True:
+            fresh = await self._pull()
+            if _has_user_message(fresh):
+                return "user_message", fresh
+            if any(e.type == EventType.APPROVAL_RESOLVED for e in fresh):
+                return "event", fresh
+            if cancel.is_set():
+                return "cancelled", fresh
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise Parked()
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(cancel.wait(), min(self.poll_seconds, remaining))
 
     async def _execute(self, call: ToolCall, repeat_count: int = 1) -> ToolResult:
         tool = self.tools.get(call.name)
@@ -306,30 +476,47 @@ class AgentLoop:
         return ToolResult(clip(result.output), result.is_error)
 
     async def _append_result(self, call: ToolCall, result: ToolResult) -> None:
-        self._record(
-            await self.sink.append(
-                EventType.TOOL_RESULT,
-                {
-                    "call_id": call.id,
-                    "name": call.name,
-                    "output": result.output,
-                    "is_error": result.is_error,
-                },
-            )
+        await self._append(
+            EventType.TOOL_RESULT,
+            {
+                "call_id": call.id,
+                "name": call.name,
+                "output": result.output,
+                "is_error": result.is_error,
+            },
         )
 
     async def _resolve_pending(self, cancel: asyncio.Event) -> None:
-        pending = pending_tool_calls(self.events, agent_id=self.agent_id)
-        for call in pending:
+        for call in pending_tool_calls(self.events, agent_id=self.agent_id):
             if cancel.is_set():
                 await self._append_result(call, ToolResult(CANCELLED, True))
-            elif self._is_read_only(call):
-                await self._append_result(call, await self._execute(call))
-            else:
-                await self._append_result(call, ToolResult(INTERRUPTED, True))
+                continue
+            if call.name == ASK_USER:
+                await self._append_result(call, await self._ask_user(call, cancel))
+                continue
+            state = approval_state(self.events, call.id)
+            if state == "denied":
+                result: ToolResult | None = ToolResult(DENIED, True)
+            elif state == "requested":
+                result = await self._await_approval(call, cancel)
+            elif state == "allowed":
+                await self._append(EventType.TOOL_STARTED, {"call_id": call.id})
+                result = None
+            elif state == "started" or not self._is_read_only(call):
+                result = ToolResult(INTERRUPTED, True)
+            else:  # read-only and never gated: re-run (through the policy again)
+                result = await self._gate(call, cancel)
+            if result is None:
+                result = await self._execute(call)
+            await self._append_result(call, result)
 
     def _outcome(self, status: str, reason: str) -> LoopOutcome:
         return LoopOutcome(
             status=status, reason=reason, seen_seq=self.seen_seq, turns=self.turns,
             usage=self.usage,
         )
+
+
+def _has_user_message(events: list[SessionEvent]) -> bool:
+    return any(e.type == EventType.USER_MESSAGE for e in events)
+

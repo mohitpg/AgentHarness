@@ -10,6 +10,8 @@ dependencies = [
     "agentharness-harness",
     "agentharness-rag",
     "agentharness-schemas",
+    "agentharness-sandbox",
+    "agentharness-github",
     "agentharness-telemetry",
 ]
 
@@ -38,4 +40,6 @@ agentharness-store = { workspace = true }
 agentharness-harness = { workspace = true }
 agentharness-rag = { workspace = true }
 agentharness-schemas = { workspace = true }
+agentharness-sandbox = { workspace = true }
+agentharness-github = { workspace = true }
 agentharness-telemetry = { workspace = true }

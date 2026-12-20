@@ -2,7 +2,14 @@ import { useEffect, useState } from 'react'
 
 import { fetchAttachment } from '../lib/api'
 import { parseAnswer } from '../lib/citations'
-import { runNoteText, type AssistantItem, type RunNoteItem, type ToolItem, type UserItem } from '../lib/session'
+import {
+  runNoteText,
+  type AssistantItem,
+  type GitNoteItem,
+  type RunNoteItem,
+  type ToolItem,
+  type UserItem,
+} from '../lib/session'
 import type { AttachmentRef } from '../types'
 import Markdown from './Markdown'
 
@@ -78,7 +85,14 @@ function callSummary(tool: ToolItem): string {
 
 export function ToolCard({ tool }: { tool: ToolItem }): JSX.Element {
   const [open, setOpen] = useState(false)
-  const icon = tool.status === 'running' ? '⏳' : tool.status === 'error' ? '✕' : '✓'
+  const icon =
+    tool.status === 'running'
+      ? '⏳'
+      : tool.status === 'awaiting'
+        ? '✋'
+        : tool.status === 'error'
+          ? '✕'
+          : '✓'
   const summary = callSummary(tool)
   return (
     <div className={`tool-card ${tool.status}`}>
@@ -166,4 +180,8 @@ export function AssistantMessage({ item, onOpenSource }: AssistantProps): JSX.El
 
 export function RunNote({ item }: { item: RunNoteItem }): JSX.Element {
   return <div className={`run-note ${item.status}`}>{runNoteText(item)}</div>
+}
+
+export function GitNote({ item }: { item: GitNoteItem }): JSX.Element {
+  return <div className={`run-note git ${item.status}`}>{item.text}</div>
 }

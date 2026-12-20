@@ -97,6 +97,12 @@ def build_messages(
                 msg["reasoning_details"] = p["reasoning_details"]
             messages.append(msg)
             open_calls = {str(c["id"]) for c in calls}
+        elif event.type == EventType.GIT_SYNC and p.get("status") in ("conflict", "merged"):
+            note = {"role": "user", "content": _git_note(p)}
+            if open_calls:
+                deferred.append(note)
+            else:
+                messages.append(note)
         elif event.type == EventType.TOOL_RESULT:
             output = str(p.get("output") or "")
             messages.append(
@@ -111,6 +117,22 @@ def build_messages(
                 flush()
     flush()
     return _merge_consecutive_users(messages)
+
+
+def _git_note(payload: dict[str, Any]) -> str:
+    """The runner merged commits someone else pushed: tell the model."""
+    source = payload.get("source") or f"origin/{payload.get('branch', 'the session branch')}"
+    if payload.get("status") == "merged":
+        return (
+            f"[AgentHarness] New commits from {source} (pushed by the user) were merged into "
+            "/workspace. Files may have changed: read them again before editing."
+        )
+    files = ", ".join(str(f) for f in payload.get("files") or []) or "(see git status)"
+    return (
+        f"[AgentHarness] Merging {source} into the session branch stopped on conflicts in: "
+        f"{files}. The merge is in progress in /workspace. Resolve the conflicts, commit the "
+        "merge, then continue with the task."
+    )
 
 
 def _merge_consecutive_users(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -156,6 +178,28 @@ def pending_tool_calls(events: list[SessionEvent], *, agent_id: str = "main") ->
         elif event.type == EventType.USER_MESSAGE:
             return []
     return []
+
+
+def approval_state(events: list[SessionEvent], call_id: str) -> str:
+    """Where a call stands in the approval flow.
+
+      none       no approval was asked for it
+      requested  asked, not answered yet
+      denied     the user said no
+      allowed    the user said yes and it hasn't started: safe to run now
+      started    it started (tool.started) and may have taken effect
+    """
+    state = "none"
+    for event in events:
+        if str(event.payload.get("call_id")) != call_id:
+            continue
+        if event.type == EventType.APPROVAL_REQUESTED and state == "none":
+            state = "requested"
+        elif event.type == EventType.APPROVAL_RESOLVED and state == "requested":
+            state = "allowed" if event.payload.get("decision") == "allow" else "denied"
+        elif event.type == EventType.TOOL_STARTED:
+            state = "started"
+    return state
 
 
 def call_signature(call: ToolCall) -> str:

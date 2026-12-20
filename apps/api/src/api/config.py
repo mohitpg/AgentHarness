@@ -8,6 +8,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Repo-root .env, resolved absolutely so it loads no matter which directory
@@ -90,6 +91,29 @@ class Settings(BaseSettings):
     # ── Sessions ─────────────────────────────────────────────────────────────
     # Seconds between SSE keep-alive comments on /sessions/{id}/events.
     sse_keepalive_seconds: float = 15.0
+
+    # ── Models (OpenRouter) ──────────────────────────────────────────────────
+    # The model picker lists OpenRouter's tool-capable models; MODEL_MAIN is
+    # the default the runner uses when a session doesn't pick one.
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
+    model_main: str = Field(
+        default="recursive/flint-v1.1:free",
+        validation_alias=AliasChoices("MODEL_MAIN", "OPENROUTER_MODEL"),
+    )
+
+    # ── GitHub App ───────────────────────────────────────────────────────────
+    # Register an App with contents + pull requests read/write, "Request user
+    # authorization (OAuth) during installation" on, and the callback URL
+    # <API>/github/callback. The private key is the PEM itself (\n allowed)
+    # or a path to it.
+    github_app_id: str = ""
+    github_app_slug: str = ""
+    github_client_id: str = ""
+    github_client_secret: str = ""
+    github_app_private_key: str = ""
+    github_app_private_key_path: str = ""
+    # Largest push the git proxy accepts, in bytes.
+    git_proxy_max_push_bytes: int = 500_000_000
 
 
 @lru_cache

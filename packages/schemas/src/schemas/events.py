@@ -16,9 +16,21 @@ Payloads, by type:
                        [{id, name, arguments}], model, usage, finish_reason}
   tool.result         {call_id, name, output, is_error}
   todo.updated        {todos: [{content, status}]}
+  tool.started        {call_id}        (only for approved calls: from here on a
+                                        crash means "interrupted", not "re-run")
+  approval.requested  {call_id, name, arguments, reason}
+  approval.resolved   {call_id, decision: allow|deny, remember}  (written by the API)
+  input.requested     {call_id, question, options?}   (ask_user; answered by the
+                                                       next user.message)
   run.started         {kind, attempt}
-  run.finished        {status: succeeded|failed|cancelled, reason?, error?}
-  context.compacted   {summary, through_seq}                      
+  run.finished        {status: succeeded|failed|cancelled|awaiting_input, reason?, error?}
+  sandbox.status      {status: preparing|ready|error, detail?}
+  git.updated         {branch, sha?, source: desktop}  (the user pushed; written by
+                                                       the API, merged between steps)
+  git.sync            {status: merged|conflict|error, branch, files?, detail?}
+  git.pushed          {branch, sha, commits}
+  pr.opened           {url, number, title, created}
+  context.compacted   {summary, through_seq}
 """
 
 from __future__ import annotations
@@ -36,8 +48,17 @@ class EventType(StrEnum):
     ASSISTANT_MESSAGE = "assistant.message"
     TOOL_RESULT = "tool.result"
     TODO_UPDATED = "todo.updated"
+    TOOL_STARTED = "tool.started"
+    APPROVAL_REQUESTED = "approval.requested"
+    APPROVAL_RESOLVED = "approval.resolved"
+    INPUT_REQUESTED = "input.requested"
     RUN_STARTED = "run.started"
     RUN_FINISHED = "run.finished"
+    SANDBOX_STATUS = "sandbox.status"
+    GIT_UPDATED = "git.updated"
+    GIT_SYNC = "git.sync"
+    GIT_PUSHED = "git.pushed"
+    PR_OPENED = "pr.opened"
     CONTEXT_COMPACTED = "context.compacted"
 
 

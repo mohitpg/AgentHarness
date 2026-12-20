@@ -7,8 +7,11 @@ run one at a time, in order, and an interrupted one gets an "interrupted, check
 state" result instead of being re-run.
 
 Services a tool needs (search, the knowledge base, attachments, a model for
-images) come in through `ToolContext`, so the harness never imports the
-database or app settings.
+images, the session's sandbox and git) come in through `ToolContext`, so the
+harness never imports the database or app settings.
+
+`risk` drives permissions (harness.permissions): read, sandbox (changes only
+the session's sandbox) or external (acts outside it).
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 import httpx
+from sandbox import Sandbox
 
 from harness.provider import ModelProvider
 from harness.web import SearchClient
@@ -56,6 +60,14 @@ class AttachmentStore(Protocol):
     async def load(self, attachment_id: str) -> AttachmentData | None: ...
 
 
+class GitService(Protocol):
+    """The session's branch, as the runner manages it."""
+
+    async def create_pull_request(
+        self, title: str, body: str, draft: bool
+    ) -> dict[str, Any]: ...
+
+
 Emit = Callable[[str, dict[str, Any]], Awaitable[None]]
 
 
@@ -74,6 +86,13 @@ class ToolContext:
     search: SearchClient | None = None
     knowledge: KnowledgeBase | None = None
     attachments: AttachmentStore | None = None
+    # The session's sandbox (repo sessions only) and its git branch.
+    sandbox: Sandbox | None = None
+    git: GitService | None = None
+    # path → sha256 of the content the model last read or wrote, for the
+    # stale-file check in write/edit. Not persisted: after a runner restart the
+    # model reads a file again before changing it.
+    file_hashes: dict[str, str] = field(default_factory=dict)
     # Appends a durable event to the session log (e.g. todo.updated).
     emit: Emit = _no_emit
     extras: dict[str, Any] = field(default_factory=dict)
@@ -84,6 +103,22 @@ class Tool(ABC):
     description: str
     parameters: dict[str, Any]
     read_only: bool = True
+    # read | sandbox | external; None → read if read_only, else sandbox.
+    risk_level: str | None = None
+
+    @property
+    def risk(self) -> str:
+        if self.risk_level:
+            return self.risk_level
+        return "read" if self.read_only else "sandbox"
+
+    def subject(self, args: dict[str, Any]) -> str:
+        """What permission patterns match against: the command, path or URL."""
+        for key in ("command", "path", "file_path", "url", "pattern", "query"):
+            value = args.get(key)
+            if isinstance(value, str):
+                return value
+        return ""
 
     @abstractmethod
     async def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult: ...

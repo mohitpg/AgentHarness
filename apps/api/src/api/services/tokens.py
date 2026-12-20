@@ -149,3 +149,37 @@ async def revoke_refresh_token(db: AsyncSession, raw: str) -> None:
         .where(RefreshToken.token_hash == hash_token(raw), RefreshToken.revoked_at.is_(None))
         .values(revoked_at=_now())
     )
+
+
+# ── GitHub connect state ──────────────────────────────────────────────────────
+# The GitHub App install / authorize redirect carries `state` back to the
+# unauthenticated callback; it names the user who started the flow. A forged
+# installation_id in the redirect is caught separately: the callback checks the
+# user can actually access that installation.
+_GH_STATE = "gh_state"
+
+
+def create_github_state(user_id: uuid.UUID, settings: Settings | None = None) -> str:
+    s = settings or get_settings()
+    now = _now()
+    claims = {
+        "sub": str(user_id),
+        "typ": _GH_STATE,
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(minutes=15)).timestamp()),
+    }
+    return jwt.encode(claims, s.secret_key, algorithm=s.algorithm)
+
+
+def decode_github_state(token: str, settings: Settings | None = None) -> uuid.UUID:
+    s = settings or get_settings()
+    try:
+        claims = jwt.decode(token, s.secret_key, algorithms=[s.algorithm])
+    except JWTError as exc:
+        raise InvalidTokenError(str(exc)) from exc
+    if claims.get("typ") != _GH_STATE:
+        raise InvalidTokenError("not a GitHub state token")
+    try:
+        return uuid.UUID(str(claims.get("sub")))
+    except ValueError as exc:
+        raise InvalidTokenError("bad subject") from exc

@@ -25,8 +25,10 @@ import uuid
 
 import httpx
 import redis.asyncio as aioredis
+from github_app import GitHubApp, GitHubConfig, load_private_key
 from harness import ModelCatalog, OpenRouterProvider
 from opentelemetry import trace
+from sandbox import SandboxProvider, make_provider
 from schemas import cancel_channel
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from store import EventBus, Lease, LeaseLost, Run, make_engine, make_session_factory
@@ -39,7 +41,22 @@ from runner.indexing import index_document
 logger = logging.getLogger(__name__)
 _tracer = trace.get_tracer(__name__)
 
-KINDS = ["agent", "index_document"]
+KINDS = ["agent", "index_document", "sandbox_gc"]
+
+
+def _sandbox_provider(settings: RunnerSettings) -> SandboxProvider | None:
+    provider = make_provider(
+        settings.sandbox_provider,
+        image=settings.sandbox_image,
+        cpus=settings.sandbox_cpus,
+        memory=settings.sandbox_memory,
+        pids=settings.sandbox_pids,
+        network=settings.sandbox_network,
+        proxy_url=settings.sandbox_proxy_url,
+    )
+    if provider is None:
+        logger.info("SANDBOX_PROVIDER=none: repository sessions will be refused")
+    return provider
 
 
 class Runner:
@@ -58,6 +75,17 @@ class Runner:
             OpenRouterProvider(settings.openrouter_api_key, base_url=settings.openrouter_base_url),
             ModelCatalog(base_url=settings.openrouter_base_url, client=self.http),
             self.http,
+            sandboxes=_sandbox_provider(settings),
+            github=GitHubApp(
+                GitHubConfig(
+                    app_id=settings.github_app_id,
+                    slug=settings.github_app_slug,
+                    private_key=load_private_key(
+                        settings.github_app_private_key, settings.github_app_private_key_path
+                    ),
+                ),
+                client=self.http,
+            ),
         )
         self._slots = asyncio.Semaphore(settings.runner_concurrency)
         self._tasks: set[asyncio.Task[None]] = set()
@@ -142,10 +170,22 @@ class Runner:
             await self.agents.run(run, lease, cancel)
         elif run.kind == "index_document":
             await index_document(run, lease, self.factory, self.settings)
+        elif run.kind == "sandbox_gc":
+            await self._sandbox_gc(run, lease)
         else:
             async with self.factory() as db:
                 await finish(db, lease, "failed", error=f"unknown run kind {run.kind!r}")
                 await db.commit()
+
+    async def _sandbox_gc(self, run: Run, lease: Lease) -> None:
+        """Remove a deleted session's sandbox (container and volume)."""
+        sandbox_id = str(run.payload.get("sandbox_id") or "")
+        provider = self.agents.sandboxes
+        if provider is not None and sandbox_id:
+            await provider.destroy(sandbox_id)
+        async with self.factory() as db:
+            await finish(db, lease, "succeeded", result={"sandbox_id": sandbox_id})
+            await db.commit()
 
     async def _heartbeat(
         self, lease: Lease, cancel: asyncio.Event, work: asyncio.Task[None]
