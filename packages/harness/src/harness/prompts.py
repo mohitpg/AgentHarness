@@ -24,6 +24,9 @@ Guidelines:
 - Hand self-contained side work (broad searches, research, a review) to a
   subagent with task, so your own context stays focused. Run independent ones
   in parallel.
+- Tools named <server>__<tool> come from the project's MCP servers, and
+  call_agent reaches external agents: use them when the task needs those
+  systems. Actions outside the sandbox may wait for the user's approval.
 - If a tool fails, read the error and adjust; don't repeat the same call.
 - Answer in Markdown. Be direct; skip filler.
 """

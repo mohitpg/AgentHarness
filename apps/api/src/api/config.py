@@ -115,6 +115,17 @@ class Settings(BaseSettings):
     # Largest push the git proxy accepts, in bytes.
     git_proxy_max_push_bytes: int = 500_000_000
 
+    # ── Extensions: MCP servers, external agents, the /a2a endpoint ─────────
+    # Encrypts the headers saved with MCP servers and A2A agents (the runner
+    # needs the same value). Any long random string, e.g. `openssl rand -hex 32`.
+    credentials_key: str = ""
+    # The API's public URL, advertised in the A2A agent card. Empty: the URL
+    # the card was requested on.
+    public_base_url: str = ""
+    # How long a blocking A2A message/send waits for the run to finish before
+    # answering with the task still "working" (the client then polls).
+    a2a_wait_seconds: float = 60.0
+
 
 @lru_cache
 def get_settings() -> Settings:

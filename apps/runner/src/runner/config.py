@@ -50,6 +50,16 @@ class RunnerSettings(BaseSettings):
     # ── Tools ────────────────────────────────────────────────────────────────
     serper_api_key: str = ""
 
+    # ── Project extensions: MCP servers and external A2A agents ─────────────
+    # Decrypts their stored headers (same value as the API's).
+    credentials_key: str = ""
+    mcp_connect_timeout_seconds: float = 15
+    # Longest a call_agent call waits for the external agent to finish.
+    a2a_timeout_seconds: float = 300
+    # Let MCP servers and agents live on private addresses (localhost, the
+    # LAN). Local development only: on a hosted runner it opens the cluster.
+    extensions_allow_private_urls: bool = False
+
     # ── RAG (must match the API's values) ────────────────────────────────────
     rag_embedding_model: str = "BAAI/bge-small-en-v1.5"
     rag_embedding_dim: int = 384

@@ -16,46 +16,69 @@ The repo can add instructions (AGENTS.md / CLAUDE.md), subagents, skills and
 hooks under `.agentharness/` (see harness.definitions); they're read from the
 sandbox at the start of each run. Every session can hand work to subagents with
 `task`; their events go to the same log under their own agent_id.
+
+The project's settings add extensions, loaded at the start of each run: custom
+subagents and skills (a repo file with the same name wins), remote MCP servers
+(connected for the run, their tools offered as ``<server>__<tool>``, the result
+reported as an `mcp.status` event) and external A2A agents (the call_agent
+tool). Their credentials are decrypted here with CREDENTIALS_KEY and never
+enter the sandbox or the log.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import uuid
+from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
 from github_app import GitHubApp
 from harness import (
+    BUILTIN_AGENTS,
+    AgentDefinition,
     AgentLoop,
+    CallAgentTool,
+    ExternalAgent,
     LoopLimits,
     ModelCatalog,
     ModelProvider,
     PermissionPolicy,
+    Skill,
     SkillTool,
     SubagentRunner,
     TaskTool,
     ToolContext,
     Usage,
+    connect_mcp,
     default_tools,
     load_workspace,
+    mcp_status,
+    mcp_tools,
     subagent_context,
     system_prompt,
 )
 from harness.web import SerperClient
+from mcp_manager import MCPServerConfig, MCPTransport
 from rag import RagScope
 from sandbox import Sandbox, SandboxError, SandboxProvider, SandboxSpec
 from schemas import EventType, SessionEvent
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from store import (
+    A2AAgent,
     AgentSession,
+    CredentialsUnavailable,
+    Definition,
     EventWriter,
     Lease,
     LeaseLost,
+    McpServer,
     Project,
     Run,
+    decrypt_headers,
     list_events,
     to_wire,
 )
@@ -120,6 +143,18 @@ class RepoUnavailable(Exception):
     """A repo session can't get a working sandbox; the run fails with this message."""
 
 
+@dataclass
+class Extensions:
+    """What the project's settings add to a run."""
+
+    agents: list[AgentDefinition] = field(default_factory=list)
+    skills: list[Skill] = field(default_factory=list)
+    mcp_servers: list[MCPServerConfig] = field(default_factory=list)
+    external_agents: dict[str, ExternalAgent] = field(default_factory=dict)
+    # MCP servers skipped before connecting (credentials unreadable).
+    mcp_errors: list[dict[str, Any]] = field(default_factory=list)
+
+
 class AgentRunner:
     """Shared, process-wide pieces for agent runs."""
 
@@ -148,6 +183,13 @@ class AgentRunner:
         self.github = github
 
     async def run(self, run: Run, lease: Lease, cancel: asyncio.Event) -> None:
+        # Holds what lives for the run (MCP connections) and closes it after.
+        async with contextlib.AsyncExitStack() as stack:
+            await self._run(run, lease, cancel, stack)
+
+    async def _run(
+        self, run: Run, lease: Lease, cancel: asyncio.Event, stack: contextlib.AsyncExitStack
+    ) -> None:
         assert run.session_id is not None
         session_id = run.session_id
         async with self.factory() as db:
@@ -179,14 +221,35 @@ class AgentRunner:
 
         model = session.model or self.settings.model_main
         info = await self.catalog.info(model)
-        workspace = await load_workspace(box)
-        if box is None:  # these two only make sense with a repository
-            workspace.agents.pop("explore", None)
-            workspace.agents.pop("reviewer", None)
+        ext = await self._extensions(project)
+        workspace = await load_workspace(box, agents=ext.agents, skills=ext.skills)
+        if box is None:  # these two built-ins only make sense with a repository
+            for name in ("explore", "reviewer"):
+                if workspace.agents.get(name) is BUILTIN_AGENTS[name]:
+                    del workspace.agents[name]
         tools = default_tools(code=box is not None)
         tools.add(TaskTool(workspace.agents))
         if workspace.skills:
             tools.add(SkillTool(workspace.skills))
+        if ext.external_agents:
+            tools.add(CallAgentTool(
+                ext.external_agents,
+                timeout=self.settings.a2a_timeout_seconds,
+                allow_private=self.settings.extensions_allow_private_urls,
+            ))
+        if ext.mcp_servers or ext.mcp_errors:
+            servers = list(ext.mcp_errors)
+            if ext.mcp_servers:
+                manager = await connect_mcp(
+                    ext.mcp_servers,
+                    timeout=self.settings.mcp_connect_timeout_seconds,
+                    allow_private=self.settings.extensions_allow_private_urls,
+                )
+                stack.push_async_callback(manager.aclose)
+                for tool in mcp_tools(manager, taken=set(tools.names())):
+                    tools.add(tool)
+                servers += mcp_status(manager)
+            await emit(EventType.MCP_STATUS, {"servers": servers})
         attachments = SessionAttachments(self.factory, session.user_id, project.id, session_id)
 
         ctx = ToolContext(
@@ -298,6 +361,69 @@ class AgentRunner:
             # A user message (or an approval) arrived as the run was ending:
             # carry on with a fresh loop (and fresh limits) rebuilt from the log.
             history = loop.events
+
+    async def _extensions(self, project: Project) -> Extensions:
+        """The project's enabled custom definitions, MCP servers and A2A agents."""
+        ext = Extensions()
+        key = self.settings.credentials_key
+        async with self.factory() as db:
+            definitions = list((await db.execute(
+                select(Definition)
+                .where(Definition.project_id == project.id, Definition.enabled.is_(True))
+                .order_by(Definition.name)
+            )).scalars())
+            servers = list((await db.execute(
+                select(McpServer)
+                .where(McpServer.project_id == project.id, McpServer.enabled.is_(True))
+                .order_by(McpServer.name)
+            )).scalars())
+            agents = list((await db.execute(
+                select(A2AAgent)
+                .where(A2AAgent.project_id == project.id, A2AAgent.enabled.is_(True))
+                .order_by(A2AAgent.name)
+            )).scalars())
+
+        for d in definitions:
+            if d.kind == "skill":
+                ext.skills.append(Skill(name=d.name, description=d.description, body=d.body))
+            elif d.kind == "agent":
+                cfg = d.config or {}
+                tools = cfg.get("tools")
+                ext.agents.append(AgentDefinition(
+                    name=d.name,
+                    description=d.description,
+                    prompt=d.body,
+                    tools=tuple(str(t) for t in tools) if tools else None,
+                    model=str(cfg["model"]) if cfg.get("model") else None,
+                    max_turns=int(cfg.get("max_turns") or 25),
+                ))
+        for s in servers:
+            try:
+                headers = decrypt_headers(key, s.headers_encrypted)
+            except CredentialsUnavailable as exc:
+                logger.warning("MCP server %s skipped: %s", s.name, exc)
+                ext.mcp_errors.append(
+                    {"name": s.name, "connected": False, "tools": 0, "error": str(exc)}
+                )
+                continue
+            ext.mcp_servers.append(MCPServerConfig(
+                id=s.name,
+                name=s.name,
+                transport=MCPTransport.HTTP,
+                url=s.url,
+                headers=headers,
+                tool_allowlist=list(s.tool_allowlist or []),
+            ))
+        for a in agents:
+            try:
+                headers = decrypt_headers(key, a.headers_encrypted)
+            except CredentialsUnavailable as exc:
+                logger.warning("A2A agent %s skipped: %s", a.name, exc)
+                continue
+            ext.external_agents[a.name] = ExternalAgent(
+                name=a.name, url=a.url, description=a.description, headers=headers
+            )
+        return ext
 
     async def _finish(
         self,

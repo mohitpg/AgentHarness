@@ -9,6 +9,10 @@ ORM models.
   runs                    the job queue: agent turns, document indexing, GC
   attachments             files attached to user messages (replaces `images`)
   github_installations    GitHub App installations a user has connected
+  mcp_servers             remote MCP servers per project (encrypted headers)
+  a2a_agents              external A2A agents per project (encrypted headers)
+  definitions             custom subagents and skills per project
+  api_tokens              personal tokens for the platform's own /a2a endpoint
 
 `rag_documents` / `rag_chunks` are owned by `packages/rag` through raw SQL and
 created by the migration, not declared here.
@@ -230,3 +234,90 @@ class GitHubInstallation(Base, TimestampMixin):
     account_login: Mapped[str] = mapped_column(String(255), nullable=False)
     # User | Organization
     account_type: Mapped[str] = mapped_column(String(32), nullable=False, default="User")
+
+
+class McpServer(Base, TimestampMixin):
+    """A remote MCP server (streamable HTTP) whose tools a project's sessions get."""
+
+    __tablename__ = "mcp_servers"
+    __table_args__ = (
+        Index("uq_mcp_servers_project_name", "project_id", "name", unique=True),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    user_id: Mapped[uuid.UUID] = _owner("users")
+    project_id: Mapped[uuid.UUID] = _owner("projects")
+    # Slug; tools are exposed to the model as "<name>__<tool>".
+    name: Mapped[str] = mapped_column(String(32), nullable=False)
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    # Fernet-encrypted JSON of HTTP headers (e.g. Authorization), CREDENTIALS_KEY.
+    headers_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Names of the headers stored, so the settings page can show them.
+    header_names: Mapped[list[str]] = mapped_column(JSONType, nullable=False, default=list)
+    # Which of the server's tools are exposed (empty: all).
+    tool_allowlist: Mapped[list[str]] = mapped_column(JSONType, nullable=False, default=list)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class A2AAgent(Base, TimestampMixin):
+    """An external agent reachable over A2A, offered through the call_agent tool."""
+
+    __tablename__ = "a2a_agents"
+    __table_args__ = (
+        Index("uq_a2a_agents_project_name", "project_id", "name", unique=True),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    user_id: Mapped[uuid.UUID] = _owner("users")
+    project_id: Mapped[uuid.UUID] = _owner("projects")
+    name: Mapped[str] = mapped_column(String(32), nullable=False)
+    # The A2A JSON-RPC endpoint.
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    headers_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    header_names: Mapped[list[str]] = mapped_column(JSONType, nullable=False, default=list)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class Definition(Base, TimestampMixin):
+    """A custom subagent or skill defined in a project's settings.
+
+    The same fields as the Markdown files a repo can add under `.agentharness/`;
+    a repo file with the same name wins over this one.
+    """
+
+    __tablename__ = "definitions"
+    __table_args__ = (
+        Index("uq_definitions_project_kind_name", "project_id", "kind", "name", unique=True),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    user_id: Mapped[uuid.UUID] = _owner("users")
+    project_id: Mapped[uuid.UUID] = _owner("projects")
+    # agent | skill
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    name: Mapped[str] = mapped_column(String(64), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    # The subagent's system prompt, or the skill's instructions.
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    # Agents only: {tools?: [..], model?: str, max_turns?: int}.
+    config: Mapped[dict[str, Any]] = mapped_column(JSONType, nullable=False, default=dict)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class ApiToken(Base, TimestampMixin):
+    """A personal API token: lets an external A2A client act in one project."""
+
+    __tablename__ = "api_tokens"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    user_id: Mapped[uuid.UUID] = _owner("users")
+    project_id: Mapped[uuid.UUID] = _owner("projects")
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    # sha256 of the token; the token itself is shown once, at creation.
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    # The first characters, to tell tokens apart in the list.
+    prefix: Mapped[str] = mapped_column(String(16), nullable=False)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

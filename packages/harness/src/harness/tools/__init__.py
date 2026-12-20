@@ -1,7 +1,8 @@
 """Built-in tools: web, knowledge base, images, the task list, and (in repo
-sessions) the sandbox code tools, pull requests and ask_user."""
+sessions) the sandbox code tools, pull requests and ask_user. Projects add
+MCP tools (harness.tools.mcp) and external agents (call_agent)."""
 
-from harness.tools.agents import SkillTool, TaskTool
+from harness.tools.agents import CallAgentTool, ExternalAgent, SkillTool, TaskTool
 from harness.tools.base import (
     AttachmentData,
     AttachmentStore,
@@ -22,6 +23,7 @@ from harness.tools.code import (
     ReadTool,
     WriteTool,
 )
+from harness.tools.mcp import MCPTool, connect_mcp, mcp_status, mcp_tools
 from harness.tools.session import KnowledgeSearchTool, TodoWriteTool, ViewImageTool
 from harness.tools.web import WebFetchTool, WebSearchTool
 
@@ -57,13 +59,16 @@ __all__ = [
     "AttachmentData",
     "AttachmentStore",
     "BashTool",
+    "CallAgentTool",
     "CreatePullRequestTool",
     "EditTool",
+    "ExternalAgent",
     "GitService",
     "GlobTool",
     "GrepTool",
     "KnowledgeBase",
     "KnowledgeSearchTool",
+    "MCPTool",
     "ReadTool",
     "SkillTool",
     "TaskTool",
@@ -76,5 +81,8 @@ __all__ = [
     "WebFetchTool",
     "WebSearchTool",
     "WriteTool",
+    "connect_mcp",
     "default_tools",
+    "mcp_status",
+    "mcp_tools",
 ]

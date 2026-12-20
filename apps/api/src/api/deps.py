@@ -1,16 +1,20 @@
 """
 Auth dependencies — who is calling, and which project they're acting in.
 
-Every caller is the desktop app with `Authorization: Bearer <access JWT>`.
-Every user-data endpoint depends on `get_scope`, which resolves the
-`X-Project-Id` header to a project the user owns. The session event stream is
-SSE over `fetch`, so it carries the same headers as any other request.
+The desktop calls with `Authorization: Bearer <access JWT>`. Every user-data
+endpoint depends on `get_scope`, which resolves the `X-Project-Id` header to a
+project the user owns. The session event stream is SSE over `fetch`, so it
+carries the same headers as any other request.
+
+External A2A clients call /a2a with `Authorization: Bearer <personal API
+token>` instead (`get_token_scope`); the token names its project.
 """
 
 from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -18,7 +22,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.db.session import get_db
-from api.models import AgentSession, Project, User
+from api.models import AgentSession, ApiToken, Project, User
+from api.services.api_tokens import expired, hash_token, is_api_token
 from api.services.tokens import InvalidTokenError, decode_access_token
 
 _bearer = HTTPBearer(auto_error=False)
@@ -114,3 +119,24 @@ async def get_scope(
     if await owned_project(db, user.id, project_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not found")
     return Scope(user_id=user.id, project_id=project_id)
+
+
+async def get_token_scope(
+    creds: HTTPAuthorizationCredentials | None = Depends(_bearer),
+    db: AsyncSession = Depends(get_db),
+) -> Scope:
+    """The user and project a personal API token acts as (for /a2a)."""
+    token = creds.credentials if creds is not None else ""
+    if not token or not is_api_token(token):
+        raise _unauthorized("A personal API token is required")
+    row = (
+        await db.execute(select(ApiToken).where(ApiToken.token_hash == hash_token(token)))
+    ).scalar_one_or_none()
+    if row is None or row.revoked_at is not None or expired(row.expires_at):
+        raise _unauthorized("Invalid, revoked or expired token")
+    user = await db.get(User, row.user_id)
+    if user is None or not user.is_active:
+        raise _unauthorized("Account not found or disabled")
+    row.last_used_at = datetime.now(UTC)
+    await db.commit()
+    return Scope(user_id=row.user_id, project_id=row.project_id)

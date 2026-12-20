@@ -6,7 +6,7 @@ Both subagents and skills are Markdown files with YAML frontmatter:
     ---
     name: reviewer
     description: Reviews a change for bugs.
-    tools: [read, glob, grep, bash]     # agents only; omitted = all
+    tools: [read, glob, grep, bash]     # agents only; omitted = all; globs ok (linear__*)
     model: anthropic/claude-sonnet-4    # agents only; omitted = the subagent model
     max_turns: 20                       # agents only
     ---
@@ -15,9 +15,11 @@ Both subagents and skills are Markdown files with YAML frontmatter:
 The body is the subagent's system prompt, or the skill's instructions (which
 the `skill` tool hands to the model on demand).
 
-A repo adds its own in `.agentharness/agents/*.md` and
-`.agentharness/skills/*.md` (or `.agentharness/skills/<name>/SKILL.md`);
-a repo agent with a built-in's name replaces it. Hooks live in
+A project defines its own in its settings (the `definitions` table, same
+fields), and a repo adds its own in `.agentharness/agents/*.md` and
+`.agentharness/skills/*.md` (or `.agentharness/skills/<name>/SKILL.md`).
+By name, a project definition replaces a built-in one, and a repo file
+replaces both. Hooks live in
 `.agentharness/hooks.json`:
 
     {"post_tool": [{"tools": ["edit", "write"], "command": "ruff format -q ."}],
@@ -31,6 +33,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -289,12 +292,23 @@ async def _list(box: Sandbox, pattern: str) -> list[str]:
     return sorted(line for line in result.stdout.splitlines() if line.strip())
 
 
-async def load_workspace(box: Sandbox | None) -> Workspace:
-    """Read instructions, agents, skills and hooks from the repo in ``box``.
+async def load_workspace(
+    box: Sandbox | None,
+    *,
+    agents: Iterable[AgentDefinition] = (),
+    skills: Iterable[Skill] = (),
+) -> Workspace:
+    """The built-in agents, then the project's ``agents`` and ``skills`` (from
+    its settings), then instructions, agents, skills and hooks from the repo in
+    ``box``; a later one with the same name wins.
 
     A broken file is logged and skipped, never fatal.
     """
     ws = Workspace()
+    for agent in agents:
+        ws.agents[agent.name] = agent
+    for skill in skills:
+        ws.skills[skill.name] = skill
     if box is None:
         return ws
     for name in INSTRUCTION_FILES:

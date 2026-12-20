@@ -1,10 +1,16 @@
-"""task (run a subagent) and skill (load a skill's instructions)."""
+"""task (run a subagent), skill (load a skill's instructions) and call_agent
+(talk to an external agent over A2A)."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from harness.tools.base import Tool, ToolContext, ToolResult
+import httpx
+
+from harness.a2a import PAUSED_STATES, A2AClient, A2AError
+from harness.netguard import BlockedURLError
+from harness.tools.base import Tool, ToolContext, ToolResult, clip
 
 if TYPE_CHECKING:
     from harness.definitions import AgentDefinition, Skill
@@ -84,3 +90,101 @@ class SkillTool(Tool):
                 f"No skill named {name!r}. Available: {', '.join(sorted(ctx.skills))}.", True
             )
         return ToolResult(f"# Skill: {skill.name}\n\n{skill.body}")
+
+
+@dataclass(frozen=True)
+class ExternalAgent:
+    """An A2A agent the project added in its settings."""
+
+    name: str
+    url: str
+    description: str = ""
+    headers: dict[str, str] = field(default_factory=dict)
+
+
+class CallAgentTool(Tool):
+    """Send a message to an external agent and return its reply.
+
+    External: what the agent does with the message is outside the sandbox and
+    outside this platform, so it asks before running in auto mode.
+    """
+
+    name = "call_agent"
+    read_only = False
+    risk_level = "external"
+
+    def __init__(
+        self,
+        agents: dict[str, ExternalAgent],
+        *,
+        timeout: float = 300.0,
+        allow_private: bool = False,
+    ) -> None:
+        self.agents = agents
+        self.timeout = timeout
+        self.allow_private = allow_private
+        listing = "\n".join(
+            f"- {a.name}: {a.description or '(no description)'}" for a in agents.values()
+        )
+        self.description = (
+            "Send a message to an external agent (over the A2A protocol) and get its reply. "
+            "It can't see this conversation, so include everything it needs. To continue a "
+            "conversation with it, or answer a question it asked, pass the context_id (and "
+            "task_id, if it gave one) from its last reply.\n\n"
+            f"Agents:\n{listing}"
+        )
+        self.parameters = {
+            "type": "object",
+            "properties": {
+                "agent": {"type": "string", "enum": sorted(agents)},
+                "message": {"type": "string", "description": "What to send."},
+                "context_id": {"type": "string"},
+                "task_id": {"type": "string"},
+            },
+            "required": ["agent", "message"],
+            "additionalProperties": False,
+        }
+
+    def subject(self, args: dict[str, Any]) -> str:
+        return str(args.get("agent") or "")
+
+    async def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+        name = str(args.get("agent") or "")
+        agent = self.agents.get(name)
+        if agent is None:
+            return ToolResult(
+                f"No agent named {name!r}. Available: {', '.join(sorted(self.agents))}.", True
+            )
+        message = str(args.get("message") or "").strip()
+        if not message:
+            return ToolResult("message is required", True)
+        http = ctx.http or httpx.AsyncClient(timeout=60)
+        client = A2AClient(agent.url, http, headers=agent.headers,
+                           allow_private=self.allow_private)
+        try:
+            reply = await client.send(
+                message,
+                context_id=str(args.get("context_id") or "") or None,
+                task_id=str(args.get("task_id") or "") or None,
+                timeout=self.timeout,
+            )
+        except BlockedURLError as exc:
+            return ToolResult(f"Blocked: {exc}", True)
+        except httpx.HTTPStatusError as exc:
+            return ToolResult(f"{name} answered HTTP {exc.response.status_code}.", True)
+        except (httpx.HTTPError, A2AError, ValueError) as exc:
+            return ToolResult(f"Calling {name} failed: {exc}", True)
+        finally:
+            if ctx.http is None:
+                await http.aclose()
+
+        lines = [f"Agent: {name}", f"State: {reply.state}"]
+        if reply.context_id:
+            lines.append(f"context_id: {reply.context_id}")
+        if reply.task_id and reply.state in PAUSED_STATES:
+            lines.append(f"task_id: {reply.task_id}")
+        if reply.state in PAUSED_STATES:
+            lines.append("The agent is waiting for an answer; call it again with these ids.")
+        body = reply.text or "(the agent returned no text)"
+        failed = reply.state in ("failed", "rejected", "canceled")
+        return ToolResult(clip("\n".join(lines) + "\n\n" + body), failed)

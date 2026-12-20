@@ -1,7 +1,7 @@
 [project]
 name = "agentharness-api"
 version = "0.1.0"
-description = "AgentHarness API – auth, projects, sessions, the event stream"
+description = "AgentHarness API – auth, projects, sessions, the event stream, A2A"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",

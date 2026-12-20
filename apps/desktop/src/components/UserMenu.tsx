@@ -1,8 +1,13 @@
 import { logout, type AuthUser } from '../lib/auth'
 import Dropdown from './Dropdown'
 
-// Avatar chip at the right of the header: who's signed in, and sign out.
-export default function UserMenu({ user }: { user: AuthUser }): JSX.Element {
+interface Props {
+  user: AuthUser
+  onOpenSettings: () => void
+}
+
+// Avatar chip at the right of the header: who's signed in, settings, sign out.
+export default function UserMenu({ user, onOpenSettings }: Props): JSX.Element {
   const label = user.display_name ?? user.email
   const initial = label.trim().charAt(0).toUpperCase() || '?'
 
@@ -21,14 +26,27 @@ export default function UserMenu({ user }: { user: AuthUser }): JSX.Element {
         </button>
       )}
     >
-      <div className="user-menu-name">{label}</div>
-      <div className="user-menu-email">
-        {user.email}
-        {user.is_superuser && <span className="user-menu-badge">admin</span>}
-      </div>
-      <button className="user-menu-signout" onClick={() => void logout()}>
-        Sign out
-      </button>
+      {({ close }) => (
+        <>
+          <div className="user-menu-name">{label}</div>
+          <div className="user-menu-email">
+            {user.email}
+            {user.is_superuser && <span className="user-menu-badge">admin</span>}
+          </div>
+          <button
+            className="user-menu-item"
+            onClick={() => {
+              close()
+              onOpenSettings()
+            }}
+          >
+            Project settings…
+          </button>
+          <button className="user-menu-signout" onClick={() => void logout()}>
+            Sign out
+          </button>
+        </>
+      )}
     </Dropdown>
   )
 }

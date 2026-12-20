@@ -19,8 +19,11 @@ from api.config import get_settings  # noqa: E402
 from api.db.redis import redis_client  # noqa: E402
 from api.db.session import engine  # noqa: E402
 from api.routers import (  # noqa: E402
+    a2a,
+    api_tokens,
     attachments,
     auth,
+    extensions,
     github,
     gitproxy,
     health,
@@ -85,5 +88,12 @@ app.include_router(attachments.router, prefix="/attachments", tags=["attachments
 app.include_router(rag.router, prefix="/rag", tags=["rag"])
 app.include_router(models.router, prefix="/models", tags=["models"])
 app.include_router(github.router, prefix="/github", tags=["github"])
+app.include_router(extensions.mcp_router, prefix="/mcp-servers", tags=["extensions"])
+app.include_router(extensions.a2a_agents_router, prefix="/a2a-agents", tags=["extensions"])
+app.include_router(extensions.definitions_router, prefix="/definitions", tags=["extensions"])
+app.include_router(api_tokens.router, prefix="/api-tokens", tags=["extensions"])
+# Called by external A2A clients with a personal API token.
+app.include_router(a2a.router, prefix="/a2a", tags=["a2a"])
+app.include_router(a2a.well_known_router, tags=["a2a"])
 # Called by sandboxes with a session-scoped token, not by the desktop.
 app.include_router(gitproxy.router, prefix="/git", tags=["git"], include_in_schema=False)

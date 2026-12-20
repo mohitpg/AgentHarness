@@ -9,6 +9,7 @@ dependencies = [
     "alembic>=1.14",
     "pydantic-settings>=2.6",
     "redis[hiredis]>=5.2",
+    "cryptography>=43",          # Fernet for stored MCP / A2A credentials
     "agentharness-schemas",
 ]
 

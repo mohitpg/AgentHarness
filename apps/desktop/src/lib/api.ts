@@ -3,8 +3,17 @@
 
 import { authFetch } from './auth'
 import type {
+  A2AAgent,
+  A2AAgentInput,
+  ApiToken,
+  ApiTokenCreated,
   AttachmentRef,
+  Definition,
+  DefinitionInput,
+  DefinitionKind,
   GitHubStatus,
+  McpServer,
+  McpServerInput,
   MessageAccepted,
   ModelList,
   PermissionMode,
@@ -215,4 +224,74 @@ export async function deleteProject(id: string): Promise<void> {
     const detail = await res.json().catch(() => null)
     throw new Error(detail?.detail ?? `${res.status} ${res.statusText}`)
   }
+}
+
+// ── Project extensions (Settings) ─────────────────────────────────────
+// All scoped to the active project (X-Project-Id).
+async function remove(url: string): Promise<void> {
+  const res = await authFetch(url, { method: 'DELETE' })
+  if (!res.ok) await json(res)
+}
+
+export async function listMcpServers(): Promise<McpServer[]> {
+  return json(await authFetch(`${API_BASE}/mcp-servers`))
+}
+
+export async function createMcpServer(input: McpServerInput): Promise<McpServer> {
+  return json(await postJson(`${API_BASE}/mcp-servers`, input))
+}
+
+export async function updateMcpServer(id: string, input: McpServerInput): Promise<McpServer> {
+  return json(await patchJson(`${API_BASE}/mcp-servers/${id}`, input))
+}
+
+export async function deleteMcpServer(id: string): Promise<void> {
+  await remove(`${API_BASE}/mcp-servers/${id}`)
+}
+
+export async function listA2AAgents(): Promise<A2AAgent[]> {
+  return json(await authFetch(`${API_BASE}/a2a-agents`))
+}
+
+export async function createA2AAgent(input: A2AAgentInput): Promise<A2AAgent> {
+  return json(await postJson(`${API_BASE}/a2a-agents`, input))
+}
+
+export async function updateA2AAgent(id: string, input: A2AAgentInput): Promise<A2AAgent> {
+  return json(await patchJson(`${API_BASE}/a2a-agents/${id}`, input))
+}
+
+export async function deleteA2AAgent(id: string): Promise<void> {
+  await remove(`${API_BASE}/a2a-agents/${id}`)
+}
+
+export async function listDefinitions(kind: DefinitionKind): Promise<Definition[]> {
+  return json(await authFetch(`${API_BASE}/definitions?kind=${kind}`))
+}
+
+export async function createDefinition(input: DefinitionInput): Promise<Definition> {
+  return json(await postJson(`${API_BASE}/definitions`, input))
+}
+
+export async function updateDefinition(id: string, input: DefinitionInput): Promise<Definition> {
+  return json(await patchJson(`${API_BASE}/definitions/${id}`, input))
+}
+
+export async function deleteDefinition(id: string): Promise<void> {
+  await remove(`${API_BASE}/definitions/${id}`)
+}
+
+export async function listApiTokens(): Promise<ApiToken[]> {
+  return json(await authFetch(`${API_BASE}/api-tokens`))
+}
+
+export async function createApiToken(
+  name: string,
+  expiresInDays: number | null,
+): Promise<ApiTokenCreated> {
+  return json(await postJson(`${API_BASE}/api-tokens`, { name, expires_in_days: expiresInDays }))
+}
+
+export async function revokeApiToken(id: string): Promise<void> {
+  await remove(`${API_BASE}/api-tokens/${id}`)
 }

@@ -115,6 +115,8 @@ AGENTHARNESS_API_URL=http://localhost:8000
 |---|---|
 | `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | All LLM calls. `OPENROUTER_VISION_MODEL` selects the Vision agent's model. |
 | `SERPER_API_KEY` | Web search. Without it the Web agent says search isn't configured. |
+| `CREDENTIALS_KEY` | Encrypts the headers saved with a project's MCP servers and external agents (API and runner, same value; `openssl rand -hex 32`). Without it they can only be added without headers. |
+| `EXTENSIONS_ALLOW_PRIVATE_URLS` | Runner only, local development: let MCP servers and external agents live on localhost or the LAN. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google sign-in. |
 | `AUTH_ADMIN_EMAILS` | Comma-separated emails that get the admin role. |
 | `OPENOBSERVE_EMAIL`, `OPENOBSERVE_PASSWORD` | Root user of the local OpenObserve container. |

@@ -407,6 +407,26 @@ export function applyEvent(state: SessionView, ev: SessionEvent): SessionView {
       break
     }
 
+    case 'mcp.status': {
+      // Only failures are worth a note; connected servers just add tools.
+      const servers = Array.isArray(p.servers) ? (p.servers as Record<string, unknown>[]) : []
+      const failed = servers.filter((s) => !s.connected)
+      if (failed.length > 0) {
+        next.items = [
+          ...state.items,
+          {
+            kind: 'git',
+            key: `m${ev.seq}`,
+            status: 'error',
+            text: failed
+              .map((s) => `MCP server ${str(s.name)} is unavailable: ${str(s.error) || 'unknown error'}`)
+              .join('\n'),
+          },
+        ]
+      }
+      break
+    }
+
     case 'context.compacted': {
       next.items = [
         ...state.items,

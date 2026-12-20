@@ -1,10 +1,11 @@
 [project]
 name = "agentharness-mcp"
 version = "0.1.0"
-description = "MCP manager: server lifecycle, capability discovery, per-agent tool allow-lists"
+description = "MCP manager: remote servers over streamable HTTP, tool discovery and dispatch"
 requires-python = ">=3.12"
 dependencies = [
-    "mcp>=1.0",
+    "mcp>=1.25",                 # streamable_http_client(http_client=...)
+    "httpx>=0.27",
     "pydantic>=2.5",
     "agentharness-schemas",
     "opentelemetry-api>=1.45",  # tool-call spans (no-op unless the host process exports)

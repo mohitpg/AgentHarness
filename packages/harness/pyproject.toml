@@ -10,6 +10,7 @@ dependencies = [
     "agentharness-schemas",
     "agentharness-sandbox",
     "agentharness-telemetry",
+    "agentharness-mcp",          # remote MCP servers' tools
 ]
 
 [dependency-groups]
@@ -29,3 +30,4 @@ packages = ["src/harness"]
 agentharness-schemas = { workspace = true }
 agentharness-sandbox = { workspace = true }
 agentharness-telemetry = { workspace = true }
+agentharness-mcp = { workspace = true }

@@ -110,3 +110,43 @@ async def test_stop_cancels_the_run(pg, tenant) -> None:
         assert events[-1].type == "run.finished"
         assert events[-1].payload["status"] == "cancelled"
         assert (await db.get(Run, run_id)).status == "cancelled"
+
+
+async def test_project_extensions_reach_the_run(pg, tenant) -> None:
+    from store import A2AAgent, Definition, McpServer, encrypt_headers
+
+    async with pg() as db:
+        owner = {"user_id": tenant.user_id, "project_id": tenant.project_id}
+        db.add(Definition(kind="skill", name="release-notes", description="Write release notes",
+                          body="Group changes by area.", **owner))
+        db.add(Definition(kind="agent", name="planner", description="Plans work",
+                          body="You plan.", config={"tools": ["read"], "max_turns": 5},
+                          **owner))
+        db.add(Definition(kind="skill", name="off", description="Disabled", body="x",
+                          enabled=False, **owner))
+        db.add(A2AAgent(name="billing", url="https://agents.example.com/a2a",
+                        description="Answers billing questions", **owner))
+        # Encrypted with a key the runner doesn't have: reported, not fatal.
+        db.add(McpServer(name="linear", url="https://mcp.example.com/mcp",
+                         headers_encrypted=encrypt_headers("other-key", {"Authorization": "x"}),
+                         header_names=["Authorization"], **owner))
+        await db.commit()
+
+    sid, run_id = await _start(pg, tenant)
+    run = await _claim(pg, "r1", run_id)
+    provider = ScriptedProvider([reply("done")])
+    runner = AgentRunner(RunnerSettings(serper_api_key="", credentials_key="the-runner-key"),
+                         pg, NullBus(), provider, StaticCatalog(), httpx.AsyncClient())
+    await runner.run(run, Lease(run.id, "r1", run.attempt), asyncio.Event())
+
+    offered = {t["function"]["name"]: t for t in provider.requests[0].tools}
+    assert "call_agent" in offered and "billing" in str(offered["call_agent"])
+    assert offered["skill"]["function"]["parameters"]["properties"]["name"]["enum"] == [
+        "release-notes"
+    ]
+    assert "planner" in offered["task"]["function"]["parameters"]["properties"]["agent"]["enum"]
+    async with pg() as db:
+        [status] = [e for e in await list_events(db, sid) if e.type == "mcp.status"]
+    [server] = status.payload["servers"]
+    assert server["name"] == "linear" and not server["connected"]
+    assert "CREDENTIALS_KEY" in server["error"]

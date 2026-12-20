@@ -165,3 +165,37 @@ async def test_aclose_closes_all_connections():
     await mgr.aclose()
     assert all(c.closed for c in created.values())
     assert mgr.exposed_tools() == []
+
+
+async def test_connection_is_closed_when_listing_tools_fails():
+    class Broken(FakeConnection):
+        async def list_tools(self):
+            raise ExceptionGroup("tg", [ConnectionError("401 Unauthorized")])
+
+    created: list[Broken] = []
+
+    async def connector(cfg: MCPServerConfig) -> Broken:
+        created.append(Broken(cfg, []))
+        return created[-1]
+
+    mgr = MCPManager([MCPServerConfig(id="linear")], connector=connector)
+    await mgr.connect()
+    assert created[0].closed
+    (status,) = mgr.status()
+    assert status.error == "401 Unauthorized"
+
+
+async def test_connections_close_in_reverse_order():
+    order: list[str] = []
+
+    class Tracking(FakeConnection):
+        async def aclose(self) -> None:
+            order.append(self.config.id)
+
+    async def connector(cfg: MCPServerConfig) -> Tracking:
+        return Tracking(cfg, [_tool("t")])
+
+    mgr = MCPManager([MCPServerConfig(id="a"), MCPServerConfig(id="b")], connector=connector)
+    await mgr.connect()
+    await mgr.aclose()
+    assert order == ["b", "a"]

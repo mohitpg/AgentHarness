@@ -63,6 +63,7 @@ from api.schemas.sessions import (
     diff_files,
 )
 from api.services.github import get_github
+from api.services.messages import new_session, submit_message
 from api.services.staging import remove_files
 
 logger = logging.getLogger(__name__)
@@ -78,40 +79,6 @@ async def _get(db: AsyncSession, scope: Scope, session_id: uuid.UUID) -> AgentSe
     if session is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Session not found")
     return session
-
-
-async def _new_session(
-    db: AsyncSession,
-    scope: Scope,
-    session_id: uuid.UUID,
-    *,
-    title: str | None = None,
-    model: str | None = None,
-    permission_mode: str | None = None,
-) -> AgentSession:
-    """A new session row; in a repo project it gets its own work branch."""
-    project = await db.get(Project, scope.project_id)
-    session = AgentSession(
-        id=session_id,
-        user_id=scope.user_id,
-        project_id=scope.project_id,
-        title=title,
-        model=(model or "").strip() or None,
-        permission_mode=permission_mode or "auto",
-    )
-    if project is not None and project.repo:
-        session.base_branch = project.default_branch or "main"
-        session.work_branch = f"agentharness/{session_id}"
-    db.add(session)
-    await db.flush()
-    return session
-
-
-def _title_from(content: str, attachments: list[Attachment]) -> str:
-    line = content.strip().splitlines()[0] if content.strip() else ""
-    if line:
-        return line[:60]
-    return attachments[0].filename[:60] if attachments else "New session"
 
 
 @router.get("", response_model=list[SessionRead])
@@ -138,7 +105,7 @@ async def create_session(
             if (existing.user_id, existing.project_id) != (scope.user_id, scope.project_id):
                 raise HTTPException(status.HTTP_404_NOT_FOUND, "Session not found")
             return existing
-    session = await _new_session(
+    session = await new_session(
         db, scope, payload.id or uuid.uuid4(),
         title=payload.title, model=payload.model, permission_mode=payload.permission_mode,
     )
@@ -214,54 +181,15 @@ async def post_message(
 ) -> MessageAccepted:
     if not payload.content.strip() and not payload.attachment_ids:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Message is empty")
-
-    session = await scoped_session(db, scope, session_id)
-    if session is None:
-        if await db.get(AgentSession, session_id) is not None:  # someone else's id
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Session not found")
-        # First message of a draft: the session comes into being with it.
-        session = await _new_session(
-            db, scope, session_id, model=payload.model, permission_mode=payload.permission_mode
-        )
-
-    attachments: list[Attachment] = []
-    if payload.attachment_ids:
-        attachments = list(
-            (
-                await db.execute(
-                    select(Attachment).where(
-                        Attachment.id.in_(payload.attachment_ids),
-                        Attachment.user_id == scope.user_id,
-                        Attachment.project_id == scope.project_id,
-                    )
-                )
-            ).scalars()
-        )
-        usable = [a for a in attachments if a.session_id in (None, session_id)]
-        if len(usable) != len(set(payload.attachment_ids)):
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Attachment not found")
-        for att in usable:
-            att.session_id = session_id
-
-    if not session.title:
-        session.title = _title_from(payload.content, attachments)
-    event = await append_event(
+    event, run_id = await submit_message(
         db,
+        scope,
         session_id,
-        EventType.USER_MESSAGE,
-        {
-            "content": payload.content,
-            "attachments": [
-                {"id": str(a.id), "filename": a.filename, "content_type": a.content_type}
-                for a in attachments
-            ],
-        },
+        payload.content,
+        attachment_ids=payload.attachment_ids,
+        model=payload.model,
+        permission_mode=payload.permission_mode,
     )
-    run_id = await enqueue(
-        db, "agent", session_id=session_id, user_id=scope.user_id, project_id=scope.project_id
-    )
-    if run_id is not None:
-        await set_session_status(db, session_id, "running")
     wire = to_wire(event)
     await db.commit()
     await bus.publish(wire)

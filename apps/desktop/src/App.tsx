@@ -9,6 +9,7 @@ import RepoPicker from './components/RepoPicker'
 import SessionList from './components/SessionList'
 import TracePanel from './components/TracePanel'
 import UserMenu from './components/UserMenu'
+import SettingsDialog from './components/settings/SettingsDialog'
 import { useDocuments } from './hooks/useDocuments'
 import { useGitSync } from './hooks/useGitSync'
 import type { UseProjects } from './hooks/useProjects'
@@ -46,6 +47,7 @@ function App({ user, projects }: Props): JSX.Element {
   // What a draft is created with; existing sessions change through PATCH.
   const [draftMode, setDraftMode] = useState<PermissionMode>('auto')
   const [draftModel, setDraftModel] = useState<string | null>(null)
+  const [showSettings, setShowSettings] = useState(false)
   const project = projects.projects.find((p) => p.id === projects.activeId) ?? null
 
   // Open a fresh draft — on startup, via "New chat", or after the active
@@ -189,7 +191,7 @@ function App({ user, projects }: Props): JSX.Element {
             Sources
           </button>
           <HealthBadge />
-          <UserMenu user={user} />
+          <UserMenu user={user} onOpenSettings={() => setShowSettings(true)} />
         </div>
       </header>
 
@@ -237,6 +239,9 @@ function App({ user, projects }: Props): JSX.Element {
           />
         )}
       </main>
+      {showSettings && project && (
+        <SettingsDialog project={project} onClose={() => setShowSettings(false)} />
+      )}
     </div>
   )
 }

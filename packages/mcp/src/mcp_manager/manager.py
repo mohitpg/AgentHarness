@@ -5,16 +5,16 @@ Given a set of `MCPServerConfig`s the manager:
   - connects every enabled server (`connect`) and caches its tools,
   - resolves, per agent, which tools are exposed (server `allowed_agents` +
     per-server `tool_allowlist`),
-  - renders those tools for `bind_tools` (`openai_tools_for_agent`),
+  - renders those tools in the OpenAI function shape (`openai_tools_for_agent`),
   - routes a namespaced tool call back to the owning connection (`call`),
   - tears every connection down (`aclose`).
 
 Connecting is best-effort: a server that fails to start is logged, recorded in
 `status()`, and simply contributes no tools — one broken MCP server never takes
-the agent down (graceful degradation, ARCHITECTURE §4).
+the agent down.
 
 The `connector` seam (default `connect_server`) lets tests inject fake
-connections instead of spawning subprocesses.
+connections, and the runner wrap the real one with a URL check and a timeout.
 """
 
 from __future__ import annotations
@@ -60,6 +60,14 @@ class ServerStatus:
     error: str | None = None
 
 
+def _describe(exc: BaseException) -> str:
+    """A readable reason, unwrapping the exception groups anyio raises."""
+    while isinstance(exc, BaseExceptionGroup) and exc.exceptions:
+        exc = exc.exceptions[0]
+    text = str(exc) or type(exc).__name__
+    return text if len(text) <= 300 else text[:300] + "…"
+
+
 class MCPManager:
     def __init__(
         self,
@@ -85,12 +93,18 @@ class MCPManager:
                 await self._connect_one(cfg)
 
     async def _connect_one(self, cfg: MCPServerConfig) -> bool:
+        conn: ConnectionLike | None = None
         try:
             conn = await self._connector(cfg)
             tools = await conn.list_tools()
         except Exception as exc:  # broken server must not break the agent
             logger.warning("MCP server '%s' failed to connect: %s", cfg.id, exc)
-            self._errors[cfg.id] = str(exc)
+            self._errors[cfg.id] = _describe(exc)
+            if conn is not None:
+                try:
+                    await conn.aclose()
+                except Exception:
+                    logger.debug("error closing MCP server '%s'", cfg.id, exc_info=True)
             return False
         self._connections[cfg.id] = conn
         self._tools[cfg.id] = tools
@@ -99,7 +113,7 @@ class MCPManager:
         return True
 
     async def aclose(self) -> None:
-        for sid, conn in list(self._connections.items()):
+        for sid, conn in reversed(list(self._connections.items())):
             try:
                 await conn.aclose()
             except Exception as exc:  # keep closing the rest
@@ -127,7 +141,7 @@ class MCPManager:
         ]
 
     def openai_tools_for_agent(self, agent_id: str) -> list[dict[str, Any]]:
-        """Agent's tools rendered for `ChatModel.bind_tools`."""
+        """Agent's tools in the OpenAI function-calling shape."""
         return [to_openai_tool(et) for et in self.tools_for_agent(agent_id)]
 
     # ── invocation ────────────────────────────────────────────────────────────
@@ -177,7 +191,7 @@ class MCPManager:
             )
         return bare_matches[0]
 
-    # ── status (for the /mcp endpoints + settings UI) ──────────────────────────
+    # ── status (reported to the session as an mcp.status event) ────────────────
     def status(self) -> list[ServerStatus]:
         out: list[ServerStatus] = []
         for sid, cfg in self._configs.items():
@@ -189,7 +203,7 @@ class MCPManager:
                     transport=str(cfg.transport),
                     enabled=cfg.enabled,
                     connected=connected,
-                    tools=[t.name for t in self._tools.get(sid, [])],
+                    tools=[t.name for t in self._tools.get(sid, []) if cfg.allows_tool(t.name)],
                     error=self._errors.get(sid),
                 )
             )

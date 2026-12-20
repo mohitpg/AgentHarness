@@ -16,6 +16,7 @@ the session's sandbox) or external (acts outside it).
 
 from __future__ import annotations
 
+import fnmatch
 import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
@@ -162,7 +163,11 @@ class ToolRegistry:
         return ToolRegistry([t for n, t in self._tools.items() if n not in names])
 
     def only(self, names: tuple[str, ...]) -> ToolRegistry:
-        return ToolRegistry([t for n, t in self._tools.items() if n in names])
+        """The tools named, where a name may be a glob (``linear__*``)."""
+        return ToolRegistry([
+            t for n, t in self._tools.items()
+            if any(fnmatch.fnmatchcase(n, pattern) for pattern in names)
+        ])
 
     def names(self) -> list[str]:
         return list(self._tools)

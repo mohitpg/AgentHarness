@@ -37,6 +37,8 @@ Payloads, by type:
                        parent's tool.result for <call_id> is its final answer)
   hook.result         {hook: stop, command, exit_code, output}   (a failing stop
                        hook: the agent is asked to fix it and continue)
+  mcp.status          {servers: [{name, connected, tools, error}]}   (the project's
+                       MCP servers, as connected at the start of a run)
 """
 
 from __future__ import annotations
@@ -68,6 +70,7 @@ class EventType(StrEnum):
     CONTEXT_COMPACTED = "context.compacted"
     SUBAGENT_STARTED = "subagent.started"
     HOOK_RESULT = "hook.result"
+    MCP_STATUS = "mcp.status"
 
 
 # Types that are never persisted.

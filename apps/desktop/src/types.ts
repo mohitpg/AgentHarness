@@ -95,6 +95,7 @@ export interface SessionEvent {
     | 'context.compacted'
     | 'subagent.started'
     | 'hook.result'
+    | 'mcp.status'
     | string
   payload: Record<string, unknown>
   created_at: string | null
@@ -183,4 +184,85 @@ export interface RagSearchHit {
 export interface RagSearchResponse {
   query: string
   hits: RagSearchHit[]
+}
+
+// ── Project extensions (Settings) ─────────────────────────────────
+// Saved headers are write-only: the API returns their names, never values.
+export interface McpServer {
+  id: string
+  name: string
+  url: string
+  header_names: string[]
+  tool_allowlist: string[]
+  enabled: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface McpServerInput {
+  name?: string
+  url?: string
+  // Replaces every saved header; {} removes them; omitted keeps them.
+  headers?: Record<string, string>
+  tool_allowlist?: string[]
+  enabled?: boolean
+}
+
+export interface A2AAgent {
+  id: string
+  name: string
+  url: string
+  description: string
+  header_names: string[]
+  enabled: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface A2AAgentInput {
+  name?: string
+  url?: string
+  description?: string
+  headers?: Record<string, string>
+  enabled?: boolean
+}
+
+export type DefinitionKind = 'agent' | 'skill'
+
+export interface Definition {
+  id: string
+  kind: DefinitionKind
+  name: string
+  description: string
+  body: string
+  tools: string[] | null
+  model: string | null
+  max_turns: number | null
+  enabled: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface DefinitionInput {
+  kind?: DefinitionKind
+  name?: string
+  description?: string
+  body?: string
+  tools?: string[] | null
+  model?: string | null
+  max_turns?: number | null
+  enabled?: boolean
+}
+
+export interface ApiToken {
+  id: string
+  name: string
+  prefix: string
+  last_used_at: string | null
+  expires_at: string | null
+  created_at: string
+}
+
+export interface ApiTokenCreated extends ApiToken {
+  token: string
 }
