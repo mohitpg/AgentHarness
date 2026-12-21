@@ -134,7 +134,6 @@ async def factory():
 async def client(factory, google, monkeypatch):
     monkeypatch.setattr("api.routers.auth.get_settings", lambda: SETTINGS)
     monkeypatch.setattr("api.services.tokens.get_settings", lambda: SETTINGS)
-    monkeypatch.setattr("api.deps.get_settings", lambda: SETTINGS)
 
     async def override_db():
         async with factory() as s:

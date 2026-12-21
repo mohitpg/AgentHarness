@@ -240,8 +240,10 @@ def render_transcript(messages: list[dict[str, Any]], max_chars: int = 400_000) 
 def pending_tool_calls(events: list[SessionEvent], *, agent_id: str = "main") -> list[ToolCall]:
     """Tool calls of the last assistant message that have no result yet.
 
-    These exist only when a runner died between the model's reply and the end
-    of tool execution.
+    These exist when a run parked waiting for the user, or a runner died between
+    the model's reply and the end of tool execution. A user message after the
+    calls doesn't settle them: it may be the answer to an ask_user, and providers
+    reject a call that never gets a result.
     """
     answered: set[str] = set()
     for event in reversed(events):
@@ -255,8 +257,6 @@ def pending_tool_calls(events: list[SessionEvent], *, agent_id: str = "main") ->
                 for c in event.payload.get("tool_calls") or []
                 if c["id"] not in answered
             ]
-        elif event.type == EventType.USER_MESSAGE:
-            return []
     return []
 
 
