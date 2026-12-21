@@ -1,23 +1,26 @@
-{{- $workerSel := include "agentharness.selectorLabels" (dict "root" $ "name" "worker") -}}
-# Celery worker: indexing and default queues, prefork pool.
+{{- $sel := include "agentharness.selectorLabels" (dict "root" $ "name" "runner") -}}
+# Runners claim queued runs from Postgres (agent turns, document indexing,
+# sandbox cleanup) and execute them. Any number can run side by side: each run
+# is claimed by one runner under a lease, and a run whose runner dies is picked
+# up by another from its event log.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: worker
+  name: runner
   labels:
     {{- include "agentharness.labels" . | nindent 4 }}
-    {{- $workerSel | nindent 4 }}
+    {{- $sel | nindent 4 }}
 spec:
-  replicas: {{ .Values.worker.replicas }}
+  replicas: {{ .Values.runner.replicas }}
   revisionHistoryLimit: 5
   selector:
     matchLabels:
-      {{- $workerSel | nindent 6 }}
+      {{- $sel | nindent 6 }}
   template:
     metadata:
       labels:
         {{- include "agentharness.labels" . | nindent 8 }}
-        {{- $workerSel | nindent 8 }}
+        {{- $sel | nindent 8 }}
       annotations:
         {{- include "agentharness.podAnnotations" . | nindent 8 }}
         {{- if .Values.uploads.enabled }}
@@ -27,22 +30,13 @@ spec:
       serviceAccountName: {{ .Values.serviceAccount.name }}
       securityContext:
         {{- include "agentharness.podSecurityContext" . | nindent 8 }}
-      # SIGTERM starts Celery's warm shutdown: running tasks get this long to
-      # finish. With acks_late, a task cut off here is redelivered.
-      terminationGracePeriodSeconds: 120
+      # Runs cut off by a shutdown aren't lost: their lease expires and another
+      # runner resumes them from the log.
+      terminationGracePeriodSeconds: 30
       containers:
-        - name: worker
-          image: {{ include "agentharness.image" (dict "root" $ "name" "workers") }}
+        - name: runner
+          image: {{ include "agentharness.image" (dict "root" $ "name" "runner") }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          args:
-            - celery
-            - -A
-            - workers.app:celery_app
-            - worker
-            - --loglevel=info
-            - -Q
-            - default,indexing
-            - --concurrency={{ .Values.worker.concurrency }}
           envFrom:
             - configMapRef:
                 name: agentharness-config
@@ -50,9 +44,10 @@ spec:
                 name: {{ .Values.secretName }}
           env:
             {{- include "agentharness.databaseEnv" . | nindent 12 }}
-            {{- include "agentharness.rabbitmqEnv" . | nindent 12 }}
+            - name: RUNNER_CONCURRENCY
+              value: {{ .Values.runner.concurrency | quote }}
           resources:
-            {{- toYaml .Values.worker.resources | nindent 12 }}
+            {{- toYaml .Values.runner.resources | nindent 12 }}
           securityContext:
             {{- include "agentharness.containerSecurityContext" . | nindent 12 }}
           volumeMounts:

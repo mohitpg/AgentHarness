@@ -3,7 +3,7 @@
 .PHONY: help infra-up infra-down infra-logs infra-reset \
         install install-hooks migrate migrate-new migrate-down \
         api-dev runner-dev desktop-dev sandbox-image \
-        lint lint-fix typecheck test test-cov \
+        lint lint-fix typecheck test test-cov evals \
         clean
 
 # ── Help ─────────────────────────────────────────────────────────────────────
@@ -78,6 +78,10 @@ test: ## Run pytest
 
 test-cov: ## Run pytest with coverage report
 	uv run pytest --cov --cov-report=html
+
+# ── Evals ──────────────────────────────────────────────────────────────────────
+evals: ## Run the eval suite in Docker sandboxes (usage: make evals MODEL=<openrouter id>[,<id>...])
+	uv run python evals/run.py $(if $(MODEL),--model "$(MODEL)")
 
 # ── Cleanup ────────────────────────────────────────────────────────────────────
 clean: ## Remove Python cache, build artefacts, Electron out/dist

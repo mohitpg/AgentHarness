@@ -26,11 +26,11 @@
 **/dist
 **/build
 **/*.log
-**/celerybeat-schedule*
 
 # Not part of any image
 **/tests
 apps/desktop
+evals
 infra/*
 !infra/docker
 # Root-level docs only; agent skills/*.md ship in the wheels.

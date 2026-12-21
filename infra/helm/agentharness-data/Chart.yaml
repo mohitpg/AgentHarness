@@ -2,7 +2,7 @@ apiVersion: v2
 name: agentharness-data
 description: >-
   Data services for one AgentHarness environment namespace: Postgres + pgvector
-  (CloudNativePG), Redis and RabbitMQ. Installed once per namespace and kept out
+  (CloudNativePG) and Redis. Installed once per namespace and kept out
   of app deploys.
 type: application
 version: 0.1.0

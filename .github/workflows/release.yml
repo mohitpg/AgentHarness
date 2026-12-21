@@ -23,7 +23,7 @@ permissions:
 env:
   REGISTRY: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT }}/agentharness
   # Keep in step with the matrix in build-images.yml.
-  IMAGES: api workers agent-summarizer agent-code agent-rag agent-vision agent-web
+  IMAGES: api runner sandbox
 
 jobs:
   ci:

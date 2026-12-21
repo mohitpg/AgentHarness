@@ -81,8 +81,16 @@ class RunnerSettings(BaseSettings):
     sandbox_memory: str = "4g"
     sandbox_pids: int = 512
     sandbox_network: str = "bridge"
-    # Egress proxy for network_mode=allowlist (empty: no proxy yet).
-    sandbox_proxy_url: str = ""
+    # network_mode=allowlist: the sandbox joins this internal Docker network,
+    # whose only way out is the egress proxy (infra/docker-compose.yml, `egress`).
+    # Empty values turn the proxy off (allowlist then behaves like full).
+    sandbox_allowlist_network: str = "agentharness-sandbox"
+    sandbox_proxy_url: str = "http://egress:3128"
+    # Idle sandboxes are stopped after this many minutes and deleted (with
+    # their volume) after this many days; the branch keeps the work.
+    sandbox_idle_stop_minutes: float = 30
+    sandbox_delete_days: float = 7
+    sandbox_cleanup_interval_seconds: float = 300
     # The API as the sandbox sees it, for the git proxy remote.
     sandbox_git_base_url: str = "http://host.docker.internal:8000"
 

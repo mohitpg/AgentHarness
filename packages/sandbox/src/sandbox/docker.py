@@ -11,9 +11,12 @@ workspace lives on the volume `agentharness-ws-<session>`, so a container that
 is removed or crashes comes back with the clone intact. Pausing is
 `docker stop`; resuming starts it again.
 
-Network: `none` gets no network at all. `allowlist` and `full` attach to
-`network` (default `bridge`); with `proxy_url` set, `allowlist` sends HTTP(S)
-through that proxy. The sandbox reaches the API's git proxy through `host.docker.internal`.
+Network: `none` gets no network at all. `full` attaches to `network` (default
+`bridge`) and reaches the API's git proxy through `host.docker.internal`.
+`allowlist` attaches to `allowlist_network`, an internal Docker network whose
+only way out is the egress proxy at `proxy_url` (a domain allowlist, see
+infra/egress). All HTTP(S), git to the API included, goes through it, so a
+domain that isn't listed fails from inside the sandbox.
 """
 
 from __future__ import annotations
@@ -49,6 +52,8 @@ class DockerConfig:
     memory: str = "4g"
     pids: int = 512
     network: str = "bridge"
+    # network_mode=allowlist: internal network + egress proxy (both or neither).
+    allowlist_network: str = ""
     proxy_url: str = ""
     # host.docker.internal → the host, so the sandbox can reach the API's git
     # proxy (Docker Desktop resolves it already; Linux needs host-gateway).
@@ -170,15 +175,17 @@ class DockerProvider:
         network: dict[str, Any]
         if spec.network_mode == "none":
             network = {"network_mode": "none"}
+        elif spec.network_mode == "allowlist" and cfg.allowlist_network and cfg.proxy_url:
+            # No route out but the proxy; git reaches the API through it too.
+            network = {"network": cfg.allowlist_network}
+            no_proxy = "localhost,127.0.0.1"
+            env |= {
+                "HTTP_PROXY": cfg.proxy_url, "HTTPS_PROXY": cfg.proxy_url,
+                "http_proxy": cfg.proxy_url, "https_proxy": cfg.proxy_url,
+                "NO_PROXY": no_proxy, "no_proxy": no_proxy,
+            }
         else:
             network = {"network": cfg.network, "extra_hosts": cfg.extra_hosts}
-            if spec.network_mode == "allowlist" and cfg.proxy_url:
-                no_proxy = "localhost,127.0.0.1,host.docker.internal"
-                env |= {
-                    "HTTP_PROXY": cfg.proxy_url, "HTTPS_PROXY": cfg.proxy_url,
-                    "http_proxy": cfg.proxy_url, "https_proxy": cfg.proxy_url,
-                    "NO_PROXY": no_proxy, "no_proxy": no_proxy,
-                }
         try:
             return client.containers.run(
                 cfg.image,
@@ -202,6 +209,11 @@ class DockerProvider:
             raise SandboxUnavailable(
                 f"Sandbox image {cfg.image!r} not found. Build it with "
                 "`docker build -f infra/docker/sandbox.Dockerfile -t agentharness-sandbox .`"
+            ) from exc
+        except docker.errors.NotFound as exc:  # the network
+            raise SandboxUnavailable(
+                f"Sandbox network missing ({exc}). Start the egress proxy with "
+                "`make infra-up`, or set SANDBOX_ALLOWLIST_NETWORK= to run without it."
             ) from exc
 
     async def resume(self, sandbox_id: str) -> Sandbox | None:

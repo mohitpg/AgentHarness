@@ -17,7 +17,7 @@ After that, app deploys use only the [`agentharness`](../helm/agentharness) char
 | `github` | WIF pool `github` and provider `agentharness`, which accept only `mohitpg/AgentHarness`. Service account `gh-deployer` gets `artifactregistry.writer` on the repository and `container.developer` on the project |
 | `addons` | cert-manager, the CloudNativePG operator and the Barman Cloud plugin (in `cnpg-system`) |
 | `observability` | OpenObserve (`openobserve-standalone` chart) in `observability`, with its root user taken from the secret `openobserve-root` |
-| `data` | The secret `agentharness-rabbitmq` and the [`agentharness-data`](../helm/agentharness-data) chart in each env namespace: Postgres + pgvector, Redis and RabbitMQ |
+| `data` | The [`agentharness-data`](../helm/agentharness-data) chart in each env namespace: Postgres + pgvector and Redis |
 | `summary` | Prints the GitHub variables and secrets to set |
 
 Each step is safe to re-run. It creates only what's missing and never regenerates
@@ -46,35 +46,42 @@ listed at the top of the script.
    `production` if you want an approval gate.
 2. Set the variables `GCP_PROJECT`, `GCP_REGION`, `WIF_PROVIDER` and `DEPLOYER_SA`
    at repository level. Set `API_HOST` per environment. The `summary` step prints
-   every value. Optionally, set `AUTH_ADMIN_EMAILS` per environment (do it for
-   `production`, or the first person to sign in becomes admin), and
-   `GKE_CLUSTER` if the cluster isn't named `agentharness`.
-3. In each environment, add the secrets `SECRET_KEY`, `A2A_AUTH_TOKEN`,
-   `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `SERPER_API_KEY`,
-   `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `OPENOBSERVE_AUTH_TOKEN`. Use
-   different `SECRET_KEY` and `A2A_AUTH_TOKEN` values for dev and prod
-   (`openssl rand -hex 32`).
+   every value. Per environment, set `AUTH_ALLOWED_EMAILS` (comma-separated):
+   signed-in users run models on your key, so leave it empty only for a
+   private deployment. Optionally set `AUTH_ADMIN_EMAILS` (do it for
+   `production`, or the first person to sign in becomes admin),
+   `USER_SPEND_LIMIT_USD` (per user, per 30 days), and `GKE_CLUSTER` if the
+   cluster isn't named `agentharness`.
+3. In each environment, add the secrets `SECRET_KEY` and `CREDENTIALS_KEY`
+   (required, different for dev and prod: `openssl rand -hex 32`),
+   `OPENROUTER_API_KEY`, `SERPER_API_KEY`, `GOOGLE_CLIENT_ID`,
+   `GOOGLE_CLIENT_SECRET`, `OPENOBSERVE_AUTH_TOKEN`, and the GitHub App's
+   `GH_APP_ID`, `GH_APP_SLUG`, `GH_APP_CLIENT_ID`, `GH_APP_CLIENT_SECRET` and
+   `GH_APP_PRIVATE_KEY` (the PEM as is). GitHub reserves the `GITHUB_` prefix, so
+   the deploy workflow maps these to the app's `GITHUB_*` settings.
 
-`RABBITMQ_PASSWORD` is no longer a GitHub secret. It's generated into the
-cluster secret `agentharness-rabbitmq`, and both charts read it from there.
+The cluster runs with `SANDBOX_PROVIDER=none`: chat, web and document sessions
+work, and repository sessions are refused with a clear message until a GKE
+sandbox backend exists.
 
 ## Deploying by hand (before the workflows exist)
 
-Build and push the seven images. Each one is named after its package without
-the `agentharness-` prefix:
+Build and push the api and runner images. Each one is named after its package
+without the `agentharness-` prefix:
 
 ```bash
 gcloud auth configure-docker us-central1-docker.pkg.dev
 REG=us-central1-docker.pkg.dev/$PROJECT_ID/agentharness
 TAG=sha-$(git rev-parse --short HEAD)
-for img in api workers agent-summarizer agent-code agent-rag agent-vision agent-web; do
+for img in api runner; do
   docker build -f infra/docker/python.Dockerfile --build-arg PACKAGE=agentharness-$img -t $REG/$img:$TAG . &&
   docker push $REG/$img:$TAG
 done
 ```
 
 Create the app secret from an env file that is never committed (one `KEY=value`
-per line, with the keys listed above):
+per line, with the keys listed above under their app names, e.g. `GITHUB_APP_ID`,
+and the PEM on one line with literal `\n`):
 
 ```bash
 kubectl -n agentharness-dev create secret generic agentharness-secrets --from-env-file=secrets.dev.env
@@ -100,7 +107,6 @@ Port-forwards for the tools without a public endpoint:
 
 ```bash
 kubectl -n observability port-forward svc/openobserve 5080       # traces, logs, metrics: orgs dev and prod
-kubectl -n agentharness-dev port-forward svc/rabbitmq 15672           # RabbitMQ management (user agentharness)
 kubectl -n agentharness-dev exec -it agentharness-pg-1 -- psql agentharness   # psql as the postgres superuser
 ```
 

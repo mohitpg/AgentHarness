@@ -55,8 +55,9 @@ postgres:
         memory: 256Mi
 
 # ── Redis 7 ──────────────────────────────────────────────────────────────────
-# Cache, Celery results, pub/sub (task events, MCP relay) and the desktop MCP
-# inventories. No auth: reachable only from this namespace (see networkPolicy).
+# Live session events (token deltas) and cancel signals only: everything durable
+# is in Postgres, so Redis needs no backups. No auth: reachable only from this
+# namespace (see networkPolicy).
 redis:
   image: redis:7-alpine
   storage:
@@ -69,28 +70,7 @@ redis:
     limits:
       memory: 256Mi
 
-# ── RabbitMQ 3.13 (Celery broker) ────────────────────────────────────────────
-rabbitmq:
-  image: rabbitmq:3.13-management-alpine
-  user: agentharness
-  # Existing secret holding the user's password (bootstrap.sh creates it). The
-  # app chart reads the same secret to build RABBITMQ_URL. RabbitMQ only applies
-  # it when the data volume is empty, so changing it later needs
-  # `rabbitmqctl change_password` too.
-  passwordSecret:
-    name: agentharness-rabbitmq
-    key: password
-  storage:
-    size: 2Gi
-    storageClass: ""
-  resources:
-    requests:
-      cpu: 250m
-      memory: 512Mi
-    limits:
-      memory: 512Mi
-
-# Only pods in the same namespace may connect to Redis and RabbitMQ, so dev and
+# Only pods in the same namespace may connect to Redis, so dev and
 # prod can't reach each other's unauthenticated Redis. Postgres is left out: the
 # CNPG operator talks to its instances from cnpg-system.
 networkPolicy:

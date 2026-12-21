@@ -33,7 +33,7 @@ from api.services.tokens import (
     create_access_token,
     decode_access_token,
 )
-from api.services.users import upsert_google_user
+from api.services.users import NotAllowedError, upsert_google_user
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from httpx import ASGITransport, AsyncClient
@@ -320,6 +320,16 @@ async def test_admin_list_is_authoritative(factory):
         boss = await upsert_google_user(db, _identity("s2", "boss@x.com"), settings)
         assert not first.is_superuser  # first account, but not on the list
         assert boss.is_superuser
+
+
+async def test_sign_in_allowlist_refuses_other_emails(factory):
+    settings = Settings(secret_key="x", auth_allowed_emails="Me@x.com")
+    async with factory() as db:
+        me = await upsert_google_user(db, _identity("s1", "me@x.com"), settings)
+        assert me.email == "me@x.com"
+        with pytest.raises(NotAllowedError):
+            await upsert_google_user(db, _identity("s2", "stranger@x.com"), settings)
+        assert len((await db.execute(select(User))).scalars().all()) == 1
 
 
 async def test_same_google_account_maps_to_one_user(factory):

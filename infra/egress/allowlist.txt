@@ -1,0 +1,25 @@
+# Domains sandboxes may reach in network_mode=allowlist. A leading dot also
+# matches subdomains. Restart the proxy after editing:
+#   docker compose -f infra/docker-compose.yml restart egress
+
+# The API's git proxy (the sandbox's only git remote)
+host.docker.internal
+
+# Python
+.pypi.org
+.pythonhosted.org
+.astral.sh
+
+# JavaScript
+.npmjs.org
+.npmjs.com
+.yarnpkg.com
+
+# Rust, Go
+.crates.io
+.rust-lang.org
+proxy.golang.org
+sum.golang.org
+
+# Release downloads that package managers fetch
+.githubusercontent.com

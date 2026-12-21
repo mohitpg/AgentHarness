@@ -47,7 +47,7 @@ metadata:
   labels:
     {{- include "agentharness.labels" . | nindent 4 }}
 spec:
-  # The default 30 s would cut every WebSocket and long chat stream.
+  # The default 30 s would cut every session event stream (SSE).
   timeoutSec: {{ .Values.ingress.timeoutSec }}
   connectionDraining:
     drainingTimeoutSec: 60

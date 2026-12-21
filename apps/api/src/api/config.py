@@ -64,9 +64,23 @@ class Settings(BaseSettings):
     # user to sign in becomes the admin.
     auth_admin_emails: str = ""
 
+    # Comma-separated emails allowed to sign in. Signed-in users run code and
+    # models on the server's keys, so set it on any reachable deployment.
+    # Empty → anyone with a Google account can sign in.
+    auth_allowed_emails: str = ""
+
     @property
     def admin_emails(self) -> set[str]:
         return {e.strip().lower() for e in self.auth_admin_emails.split(",") if e.strip()}
+
+    @property
+    def allowed_emails(self) -> set[str]:
+        return {e.strip().lower() for e in self.auth_allowed_emails.split(",") if e.strip()}
+
+    # ── Spend limit ──────────────────────────────────────────────────────────
+    # Most a user may spend on models over the last 30 days, in USD (the cost
+    # of their sessions active in that window). 0 → no limit.
+    user_spend_limit_usd: float = 0.0
 
     # ── RAG ──────────────────────────────────────────────────────────────────
     # Embedding model + dimension. `rag_embedding_dim` MUST match the vector(N)

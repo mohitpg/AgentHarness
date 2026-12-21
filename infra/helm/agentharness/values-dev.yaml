@@ -2,8 +2,11 @@
 # gcp.region, ingress.host (dev-api.<ip-dashed>.sslip.io) and image.tag.
 env: dev
 
-worker:
-  concurrency: 1
+api:
+  replicas: 1
+
+runner:
+  concurrency: 2
   resources:
     requests:
       cpu: 500m

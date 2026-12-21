@@ -22,6 +22,7 @@ import logging
 import os
 import socket
 import uuid
+from datetime import timedelta
 
 import httpx
 import redis.asyncio as aioredis
@@ -31,10 +32,11 @@ from opentelemetry import trace
 from sandbox import SandboxProvider, make_provider
 from schemas import cancel_channel
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from store import EventBus, Lease, LeaseLost, Run, make_engine, make_session_factory
-from store.queue import HEARTBEAT_SECONDS, claim, finish, heartbeat
+from store import EventBus, Lease, LeaseLost, Run, make_engine, make_session_factory, to_wire
+from store.queue import HEARTBEAT_SECONDS, claim, finish, finish_agent_run, heartbeat
 
 from runner.agent import AgentRunner
+from runner.cleanup import sweep_sandboxes
 from runner.config import RunnerSettings
 from runner.indexing import index_document
 
@@ -52,6 +54,7 @@ def _sandbox_provider(settings: RunnerSettings) -> SandboxProvider | None:
         memory=settings.sandbox_memory,
         pids=settings.sandbox_pids,
         network=settings.sandbox_network,
+        allowlist_network=settings.sandbox_allowlist_network,
         proxy_url=settings.sandbox_proxy_url,
     )
     if provider is None:
@@ -93,6 +96,11 @@ class Runner:
 
     async def serve(self) -> None:
         logger.info("runner %s started (%d slots)", self.owner, self.settings.runner_concurrency)
+        cleanup = (
+            asyncio.create_task(self._cleanup_loop())
+            if self.agents.sandboxes is not None
+            else None
+        )
         try:
             while not self._stopping.is_set():
                 await self._slots.acquire()
@@ -108,7 +116,29 @@ class Runner:
                 self._tasks.add(task)
                 task.add_done_callback(self._tasks.discard)
         finally:
+            if cleanup is not None:
+                cleanup.cancel()
             await self.close()
+
+    async def _cleanup_loop(self) -> None:
+        """Stop idle sandboxes and delete abandoned ones, every few minutes."""
+        provider = self.agents.sandboxes
+        assert provider is not None
+        s = self.settings
+        while not self._stopping.is_set():
+            try:
+                stopped, deleted = await sweep_sandboxes(
+                    self.factory,
+                    provider,
+                    stop_after=timedelta(minutes=s.sandbox_idle_stop_minutes),
+                    delete_after=timedelta(days=s.sandbox_delete_days),
+                )
+                if deleted:
+                    logger.info("sandbox cleanup: deleted %d (%d idle)", deleted, stopped)
+            except Exception:
+                logger.warning("sandbox cleanup failed", exc_info=True)
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._stopping.wait(), s.sandbox_cleanup_interval_seconds)
 
     def stop(self) -> None:
         self._stopping.set()
@@ -145,9 +175,11 @@ class Runner:
             logger.warning("run %s stopped (lease lost or shutdown)", run.id)
         except LeaseLost:
             logger.warning("run %s was taken over by another runner", run.id)
-        except Exception:
+        except Exception as exc:
             logger.exception("run %s crashed", run.id)
-            await self._fail(lease, "runner error")
+            await self._fail(
+                run, lease, f"Internal error ({type(exc).__name__}). See the runner's log."
+            )
         finally:
             beat.cancel()
             listen.cancel()
@@ -224,8 +256,23 @@ class Runner:
         except Exception:  # Redis down: the heartbeat still delivers the cancel
             logger.warning("cancel listener for %s failed", run.id, exc_info=True)
 
-    async def _fail(self, lease: Lease, error: str) -> None:
-        with contextlib.suppress(Exception):
+    async def _fail(self, run: Run, lease: Lease, error: str) -> None:
+        """End a crashed run. For an agent run that includes the session: its
+        status and a `run.finished` event, so the app doesn't wait forever."""
+        try:
             async with self.factory() as db:
-                await finish(db, lease, "failed", error=error)
+                event = None
+                if run.kind == "agent" and run.session_id is not None:
+                    event = await finish_agent_run(
+                        db, lease, run.session_id, 0, "failed", reason="error", error=error
+                    )
+                else:
+                    await finish(db, lease, "failed", error=error)
+                wire = to_wire(event) if event is not None else None
                 await db.commit()
+            if wire is not None:
+                await self.bus.publish(wire)
+        except LeaseLost:
+            logger.warning("run %s was taken over by another runner", run.id)
+        except Exception:  # e.g. the database is down: the lease expires instead
+            logger.exception("could not mark run %s as failed", run.id)

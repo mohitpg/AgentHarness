@@ -1,6 +1,6 @@
 # AgentHarness backend for one environment namespace (agentharness-dev / agentharness-prod).
-# Needs, in the same namespace: the agentharness-data chart (Postgres, Redis,
-# RabbitMQ) and the app secret named by `secretName`. CI deploys it with:
+# Needs, in the same namespace: the agentharness-data chart (Postgres, Redis)
+# and the app secret named by `secretName`. CI deploys it with:
 #
 #   helm upgrade --install agentharness infra/helm/agentharness -n agentharness-dev \
 #     -f infra/helm/agentharness/values-dev.yaml \
@@ -18,16 +18,16 @@ gcp:
 
 image:
   # Empty = <region>-docker.pkg.dev/<project>/agentharness. A component's image is
-  # <registry>/<name>:<tag>, with name api, workers or agent-<id>.
+  # <registry>/<name>:<tag>, with name api or runner.
   registry: ""
   tag: ""  # required: sha-<short commit> (dev) or vX.Y.Z (release)
   pullPolicy: IfNotPresent
 
 # Secret holding the app's credentials as env vars. The deploy workflow applies
-# it from the GitHub environment secrets: SECRET_KEY, A2A_AUTH_TOKEN,
-# OPENROUTER_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY, SERPER_API_KEY,
-# GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, OPENOBSERVE_AUTH_TOKEN. The api and
-# worker get all of it, the agents only the keys they name.
+# it from the GitHub environment secrets: SECRET_KEY, CREDENTIALS_KEY,
+# OPENROUTER_API_KEY, SERPER_API_KEY, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET,
+# the GITHUB_APP_* / GITHUB_CLIENT_* values and OPENOBSERVE_AUTH_TOKEN. The api
+# and runner get all of it.
 secretName: agentharness-secrets
 # A hash of that secret's contents, set by CI. The secret isn't part of the
 # release, so this pod annotation is what restarts pods when it changes.
@@ -41,13 +41,6 @@ postgres:
   database: agentharness
 redis:
   url: redis://redis:6379/0
-rabbitmq:
-  host: rabbitmq
-  user: agentharness
-  # The secret the data chart's RabbitMQ was initialized from.
-  passwordSecret:
-    name: agentharness-rabbitmq
-    key: password
 
 # ── Shared settings (the agentharness-config ConfigMap) ──────────────────────────
 config:
@@ -57,8 +50,13 @@ config:
   # Comma-separated emails made admins on sign-in. Empty = the first user to
   # sign in becomes the admin, so set it before anyone else can reach prod.
   authAdminEmails: ""
+  # Comma-separated emails allowed to sign in. Signed-in users run models on
+  # your key, so set it for any env others can reach. Empty = anyone.
+  authAllowedEmails: ""
+  # Most one user may spend on models in 30 days, in USD. 0 = no limit.
+  userSpendLimitUsd: "0"
   logLevel: INFO
-  # Any other setting as NAME: value, e.g. OPENROUTER_MODEL.
+  # Any other setting as NAME: value, e.g. MODEL_MAIN.
   extraEnv: {}
 
 telemetry:
@@ -67,28 +65,27 @@ telemetry:
   endpoint: ""
 
 # ── Uploads ──────────────────────────────────────────────────────────────────
-# RAG documents and chat images go to a GCS bucket, mounted at /data in the api
-# and worker pods by the Cloud Storage FUSE CSI driver (on by default on
-# Autopilot). The api stages a file and the worker reads it from the same path.
+# RAG documents and message attachments go to a GCS bucket, mounted at /data in
+# the api and runner pods by the Cloud Storage FUSE CSI driver (on by default on
+# Autopilot). The api stages a file and the runner reads it from the same path.
 uploads:
   enabled: true
   bucket: ""  # empty = <project>-agentharness-uploads-<env>
   # The images run as 10001:10001.
   mountOptions: implicit-dirs,uid=10001,gid=10001,file-mode=0660,dir-mode=0770
 
-# The api and worker pods' ServiceAccount. bootstrap.sh grants it the uploads
+# The api and runner pods' ServiceAccount. bootstrap.sh grants it the uploads
 # bucket by Workload Identity principal, so it needs no annotation. Add
 # iam.gke.io/gcp-service-account here to impersonate a Google SA instead.
 serviceAccount:
   name: agentharness
   annotations: {}
 
-# ── API gateway (FastAPI + in-process orchestrator) ──────────────────────────
+# ── API (FastAPI, stateless) ─────────────────────────────────────────────────
 api:
-  # Keep at 1: every api pod's TaskEventHub persists every task event, so more
-  # replicas would duplicate the writes. A rolling update overlaps two pods for
-  # a few seconds; both apply the same status transitions.
-  replicas: 1
+  # Stateless: sessions live in Postgres and live events go through Redis, so
+  # any number of replicas can serve any client.
+  replicas: 2
   resources:
     requests:
       cpu: 500m
@@ -100,59 +97,24 @@ ingress:
   enabled: true
   host: ""          # required: api.<ip-dashed>.sslip.io (prod), dev-api.… (dev)
   staticIpName: ""  # empty = agentharness-<env>-ip (a reserved global static IP)
-  # The load balancer's backend timeout, which also caps how long a WebSocket
-  # (chat, tasks, MCP bridge) stays open. Clients reconnect when it's cut.
+  # The load balancer's backend timeout, which also caps how long a session
+  # event stream (SSE) stays open. Clients reconnect and resume from their seq.
   timeoutSec: 3600
 
-# ── Celery ───────────────────────────────────────────────────────────────────
-worker:
+# ── Runners (agent loop, indexing, sandbox cleanup) ──────────────────────────
+runner:
   replicas: 1
-  # Prefork children per pod. Each loads the embedding and reranker models.
-  concurrency: 2
+  # Runs one runner pod executes at once. Agent runs mostly wait on the model;
+  # indexing loads the embedding and reranker models.
+  concurrency: 4
+  # none until the GKE sandbox backend exists: repository sessions are refused.
+  sandboxProvider: none
   resources:
     requests:
       cpu: "1"
       memory: 3Gi
     limits:
       memory: 3Gi
-
-# ── A2A agents ───────────────────────────────────────────────────────────────
-# One Deployment + ClusterIP Service per entry, named agent-<id>, using the
-# agent-<id> image. `port` is the one the agent's __main__ listens on.
-agentDefaults:
-  # Keys from secretName every agent gets.
-  secretKeys: [A2A_AUTH_TOKEN, OPENROUTER_API_KEY, OPENOBSERVE_AUTH_TOKEN]
-  resources:
-    requests:
-      cpu: 250m
-      memory: 512Mi
-    limits:
-      memory: 512Mi
-
-agents:
-  summarizer:
-    enabled: true
-    port: 8101
-  code:
-    enabled: true
-    port: 8102
-  rag:
-    enabled: true
-    port: 8103
-    database: true  # reads pgvector directly
-    resources:
-      requests:
-        cpu: 500m
-        memory: 2Gi
-      limits:
-        memory: 2Gi
-  vision:
-    enabled: true
-    port: 8104
-  web:
-    enabled: true
-    port: 8105
-    secretKeys: [SERPER_API_KEY]
 
 # ── Migrations ───────────────────────────────────────────────────────────────
 # `alembic upgrade head` from the api image, as a pre-install/pre-upgrade hook,

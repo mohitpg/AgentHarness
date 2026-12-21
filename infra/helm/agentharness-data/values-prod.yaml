@@ -11,6 +11,3 @@ postgres:
   backup:
     retention: 30d
 
-rabbitmq:
-  storage:
-    size: 5Gi

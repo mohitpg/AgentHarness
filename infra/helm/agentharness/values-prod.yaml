@@ -7,8 +7,8 @@ config:
   authAdminEmails: ""
 
 api:
-  replicas: 1  # see values.yaml: TaskEventHub runs in every api pod
+  replicas: 2
 
-worker:
-  replicas: 1
-  concurrency: 2
+runner:
+  replicas: 2
+  concurrency: 4

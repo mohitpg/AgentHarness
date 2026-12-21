@@ -31,7 +31,8 @@ spec:
       serviceAccountName: {{ .Values.serviceAccount.name }}
       securityContext:
         {{- include "agentharness.podSecurityContext" . | nindent 8 }}
-      # Time for open WebSockets and in-flight chat streams to finish.
+      # Time for in-flight requests to finish. Open event streams are cut, and
+      # clients reconnect to another pod and resume from their last seq.
       terminationGracePeriodSeconds: 60
       containers:
         - name: api
@@ -47,10 +48,9 @@ spec:
                 name: {{ .Values.secretName }}
           env:
             {{- include "agentharness.databaseEnv" . | nindent 12 }}
-            {{- include "agentharness.rabbitmqEnv" . | nindent 12 }}
-          # Startup covers the orchestrator connecting to Postgres and the RAG
-          # models loading; after that, liveness only checks the port so a slow
-          # database can't get the pod restarted.
+          # Startup covers connecting to Postgres and the RAG models loading;
+          # after that, liveness only checks the port so a slow database can't
+          # get the pod restarted.
           startupProbe:
             httpGet:
               path: /health

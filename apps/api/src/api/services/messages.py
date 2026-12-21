@@ -11,14 +11,16 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
+from datetime import timedelta
 
 from fastapi import HTTPException, status
 from schemas import EventType
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from store import append_event
 from store.queue import enqueue, set_session_status
 
+from api.config import get_settings
 from api.deps import Scope, scoped_session
 from api.models import AgentSession, Attachment, Event, Project
 
@@ -57,6 +59,31 @@ def title_from(content: str, attachments: Sequence[Attachment] = ()) -> str:
     return attachments[0].filename[:60] if attachments else "New session"
 
 
+SPEND_WINDOW = timedelta(days=30)
+
+
+async def check_spend_limit(db: AsyncSession, user_id: uuid.UUID) -> None:
+    """Refuse new work once the user's model spend reaches USER_SPEND_LIMIT_USD.
+
+    Spend is the cost of the user's sessions active in the last 30 days. It
+    over-counts a long session's older cost, which errs on the safe side.
+    """
+    limit = get_settings().user_spend_limit_usd
+    if limit <= 0:
+        return
+    spent = await db.scalar(
+        select(func.coalesce(func.sum(AgentSession.cost_usd), 0)).where(
+            AgentSession.user_id == user_id,
+            AgentSession.updated_at >= func.now() - SPEND_WINDOW,
+        )
+    )
+    if float(spent or 0) >= limit:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            f"Spend limit reached: ${float(spent or 0):.2f} of ${limit:.2f} in the last 30 days",
+        )
+
+
 async def submit_message(
     db: AsyncSession,
     scope: Scope,
@@ -69,6 +96,7 @@ async def submit_message(
 ) -> tuple[Event, uuid.UUID | None]:
     """Append a user message (creating the session if it's new) and queue a
     run. Returns the event and the queued run's id (None: a run was active)."""
+    await check_spend_limit(db, scope.user_id)
     session = await scoped_session(db, scope, session_id)
     if session is None:
         if await db.get(AgentSession, session_id) is not None:  # someone else's id

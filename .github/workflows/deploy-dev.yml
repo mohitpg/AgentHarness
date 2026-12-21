@@ -1,8 +1,12 @@
 name: Deploy dev
 
-# Manual only (workflow_dispatch) while the AgentHarness refactor is in flight
+# Every push to main: CI, build the images, deploy them to agentharness-dev, and
+# build desktop installers pointed at the dev API. Also runnable by hand.
 
 on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
   workflow_dispatch:
 
 # Runs go one at a time, in order. A newer push waiting here replaces an older

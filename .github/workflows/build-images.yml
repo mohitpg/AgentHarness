@@ -1,7 +1,8 @@
 name: Build images
 
-# Reusable: builds the seven Python images from infra/docker/python.Dockerfile
-# and pushes each to Artifact Registry as
+# Reusable: builds the api and runner images from infra/docker/python.Dockerfile
+# and the sandbox image from infra/docker/sandbox.Dockerfile, and pushes each to
+# Artifact Registry as
 # <GCP_REGION>-docker.pkg.dev/<GCP_PROJECT>/agentharness/<image>:<tag>.
 # The caller must grant id-token: write (Workload Identity Federation).
 
@@ -25,16 +26,20 @@ jobs:
       # Let the other images finish (and fill their cache) when one fails.
       fail-fast: false
       matrix:
-        # The image is the workspace package minus "agentharness-". Keep in step
-        # with IMAGES in release.yml.
-        image:
-          - api
-          - workers
-          - agent-summarizer
-          - agent-code
-          - agent-rag
-          - agent-vision
-          - agent-web
+        # A Python image is the workspace package minus "agentharness-". Keep in
+        # step with IMAGES in release.yml.
+        include:
+          - image: api
+            file: infra/docker/python.Dockerfile
+            build-args: PACKAGE=agentharness-api
+          - image: runner
+            file: infra/docker/python.Dockerfile
+            build-args: PACKAGE=agentharness-runner
+          # Only runners with SANDBOX_PROVIDER=docker use it; published so a
+          # self-hosted runner machine can pull it.
+          - image: sandbox
+            file: infra/docker/sandbox.Dockerfile
+            build-args: ""
     env:
       REGISTRY: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT }}/agentharness
     steps:
@@ -58,8 +63,8 @@ jobs:
       - uses: docker/build-push-action@v7
         with:
           context: .
-          file: infra/docker/python.Dockerfile
-          build-args: PACKAGE=agentharness-${{ matrix.image }}
+          file: ${{ matrix.file }}
+          build-args: ${{ matrix.build-args }}
           tags: ${{ env.REGISTRY }}/${{ matrix.image }}:${{ inputs.tag }}
           push: true
           # A plain image manifest, no attestation index, so release.yml can
@@ -67,6 +72,6 @@ jobs:
           provenance: false
           sbom: false
           # One cache scope per image. mode=max also caches the build stage
-          # (the locked deps and torch), which is most of the build time.
+          # (the locked deps and the baked RAG models), most of the build time.
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }},ignore-error=true

@@ -1,5 +1,5 @@
 {{- if .Values.networkPolicy.enabled }}
-# Redis and RabbitMQ accept connections only from pods in this namespace.
+# Redis accepts connections only from pods in this namespace.
 # kubectl port-forward and the exec probes don't go through the pod network, so
 # they still work.
 apiVersion: networking.k8s.io/v1
@@ -12,10 +12,7 @@ spec:
   podSelector:
     matchLabels:
       app.kubernetes.io/instance: {{ .Release.Name }}
-    matchExpressions:
-      - key: app.kubernetes.io/name
-        operator: In
-        values: [redis, rabbitmq]
+      app.kubernetes.io/name: redis
   policyTypes: [Ingress]
   ingress:
     - from:

@@ -53,6 +53,36 @@ services:
       - openobserve_data:/data
     restart: unless-stopped
 
+  # ── Sandbox egress proxy ─────────────────────────────────────────────────
+  # Sandboxes in network_mode=allowlist join the internal network
+  # `agentharness-sandbox`, which has no route out; this proxy is on it and on
+  # the default network, and lets through only infra/egress/allowlist.txt.
+  egress:
+    image: ubuntu/squid:latest
+    container_name: agentharness-egress
+    # Squid reads this IPv4-only copy of /etc/hosts (hosts_file in squid.conf).
+    entrypoint:
+      - sh
+      - -c
+      - grep -v '^[^#]*:' /etc/hosts > /tmp/hosts4; exec entrypoint.sh -f /etc/squid/squid.conf -NYC
+    volumes:
+      - ./egress/squid.conf:/etc/squid/squid.conf:ro
+      - ./egress/allowlist.txt:/etc/squid/allowlist.txt:ro
+    # So the proxy can reach the API's git proxy on the host (Linux needs this;
+    # Docker Desktop resolves the name already).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - default
+      - sandbox
+    restart: unless-stopped
+
+networks:
+  default:
+  sandbox:
+    name: agentharness-sandbox
+    internal: true
+
 volumes:
   postgres_data:
   redis_data:

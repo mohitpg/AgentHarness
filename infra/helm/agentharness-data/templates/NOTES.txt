@@ -2,7 +2,6 @@ AgentHarness data services in namespace {{ .Release.Namespace }}:
 
   Postgres  {{ .Values.postgres.name }}-rw:5432   (app user secret: {{ .Values.postgres.name }}-app)
   Redis     redis:6379
-  RabbitMQ  rabbitmq:5672                (password secret: {{ .Values.rabbitmq.passwordSecret.name }})
 
 Check them:
   kubectl -n {{ .Release.Namespace }} get cluster {{ .Values.postgres.name }}

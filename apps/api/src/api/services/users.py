@@ -6,6 +6,8 @@ matches on Google's stable `sub` first, then on the (Google-verified) email so a
 pre-existing account gets linked rather than duplicated. Every user always has at
 least one project, so a fresh account gets a "Default" project.
 
+Sign-in allowlist: when `AUTH_ALLOWED_EMAILS` is set, any other email is refused.
+
 Admin bootstrap: when `AUTH_ADMIN_EMAILS` is set, admin status is synced to it on
 every sign-in. With it unset, the very first account becomes the admin.
 """
@@ -24,6 +26,10 @@ DEFAULT_PROJECT_NAME = "Default"
 
 class AccountDisabledError(Exception):
     pass
+
+
+class NotAllowedError(Exception):
+    """The email isn't on AUTH_ALLOWED_EMAILS."""
 
 
 async def ensure_default_project(db: AsyncSession, user: User) -> Project:
@@ -46,6 +52,10 @@ async def ensure_default_project(db: AsyncSession, user: User) -> Project:
 async def upsert_google_user(
     db: AsyncSession, identity: GoogleIdentity, settings: Settings
 ) -> User:
+    allowed = settings.allowed_emails
+    if allowed and identity.email.lower() not in allowed:
+        raise NotAllowedError(identity.email)
+
     user = (
         await db.execute(
             select(User)

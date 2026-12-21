@@ -7,7 +7,7 @@ name: Deploy
 #
 # Repository variables: GCP_PROJECT, GCP_REGION, WIF_PROVIDER, DEPLOYER_SA and
 # optionally GKE_CLUSTER (default agentharness). Environment variables: API_HOST
-# and optionally AUTH_ADMIN_EMAILS.
+# and optionally AUTH_ALLOWED_EMAILS, AUTH_ADMIN_EMAILS and USER_SPEND_LIMIT_USD.
 
 on:
   workflow_call:
@@ -102,19 +102,23 @@ jobs:
         id: secret
         env:
           SECRET_KEY: ${{ secrets.SECRET_KEY }}
-          A2A_AUTH_TOKEN: ${{ secrets.A2A_AUTH_TOKEN }}
+          CREDENTIALS_KEY: ${{ secrets.CREDENTIALS_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           SERPER_API_KEY: ${{ secrets.SERPER_API_KEY }}
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GITHUB_APP_ID: ${{ secrets.GH_APP_ID }}
+          GITHUB_APP_SLUG: ${{ secrets.GH_APP_SLUG }}
+          GITHUB_CLIENT_ID: ${{ secrets.GH_APP_CLIENT_ID }}
+          GITHUB_CLIENT_SECRET: ${{ secrets.GH_APP_CLIENT_SECRET }}
+          GITHUB_APP_PRIVATE_KEY: ${{ secrets.GH_APP_PRIVATE_KEY }}
           OPENOBSERVE_AUTH_TOKEN: ${{ secrets.OPENOBSERVE_AUTH_TOKEN }}
         run: |
-          # Without these the API is insecure (forgeable tokens, open agents).
-          required=(SECRET_KEY A2A_AUTH_TOKEN)
-          optional=(OPENROUTER_API_KEY ANTHROPIC_API_KEY OPENAI_API_KEY SERPER_API_KEY
-                    GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET OPENOBSERVE_AUTH_TOKEN)
+          # Without these tokens are forgeable and stored credentials unreadable.
+          required=(SECRET_KEY CREDENTIALS_KEY)
+          optional=(OPENROUTER_API_KEY SERPER_API_KEY GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET
+                    GITHUB_APP_ID GITHUB_APP_SLUG GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET
+                    GITHUB_APP_PRIVATE_KEY OPENOBSERVE_AUTH_TOKEN)
           for key in "${required[@]}"; do
             if [ -z "${!key}" ]; then
               echo "::error::secret $key is not set in the $GH_ENVIRONMENT environment"
@@ -127,7 +131,11 @@ jobs:
           : >"$env_file"
           for key in "${required[@]}" "${optional[@]}"; do
             if [ -n "${!key}" ]; then
-              printf '%s=%s\n' "$key" "${!key}" >>"$env_file"
+              # One line per key: a multi-line value (the GitHub App's PEM)
+              # goes in with literal \n, which the app turns back into newlines.
+              value="${!key}"
+              value="${value//$'\r'/}"
+              printf '%s=%s\n' "$key" "${value//$'\n'/\\n}" >>"$env_file"
             else
               echo "::warning::secret $key is not set in the $GH_ENVIRONMENT environment"
             fi
@@ -144,6 +152,8 @@ jobs:
         env:
           SECRETS_CHECKSUM: ${{ steps.secret.outputs.checksum }}
           AUTH_ADMIN_EMAILS: ${{ vars.AUTH_ADMIN_EMAILS }}
+          AUTH_ALLOWED_EMAILS: ${{ vars.AUTH_ALLOWED_EMAILS }}
+          USER_SPEND_LIMIT_USD: ${{ vars.USER_SPEND_LIMIT_USD }}
         run: |
           args=(
             --namespace "$NAMESPACE"
@@ -158,6 +168,12 @@ jobs:
           # --set splits on commas; escape the list's.
           if [ -n "$AUTH_ADMIN_EMAILS" ]; then
             args+=(--set-string "config.authAdminEmails=${AUTH_ADMIN_EMAILS//,/\\,}")
+          fi
+          if [ -n "$AUTH_ALLOWED_EMAILS" ]; then
+            args+=(--set-string "config.authAllowedEmails=${AUTH_ALLOWED_EMAILS//,/\\,}")
+          fi
+          if [ -n "$USER_SPEND_LIMIT_USD" ]; then
+            args+=(--set-string "config.userSpendLimitUsd=$USER_SPEND_LIMIT_USD")
           fi
           helm upgrade --install agentharness infra/helm/agentharness "${args[@]}" \
             --rollback-on-failure --wait --timeout 15m

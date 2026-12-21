@@ -40,7 +40,7 @@ from api.services.tokens import (
     revoke_refresh_token,
     rotate_refresh_token,
 )
-from api.services.users import AccountDisabledError, upsert_google_user
+from api.services.users import AccountDisabledError, NotAllowedError, upsert_google_user
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -96,6 +96,10 @@ async def google_login(
         user = await upsert_google_user(db, identity, get_settings())
     except AccountDisabledError as exc:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Account disabled") from exc
+    except NotAllowedError as exc:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "This account isn't allowed to sign in here"
+        ) from exc
 
     pair = await issue_tokens(db, user)
     await db.commit()
@@ -114,6 +118,11 @@ async def refresh(payload: RefreshRequest, db: AsyncSession = Depends(get_db)) -
             status.HTTP_401_UNAUTHORIZED, "Invalid refresh token",
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
+    # Someone taken off the allowlist can't keep a session going on refreshes.
+    allowed = get_settings().allowed_emails
+    if allowed and user.email.lower() not in allowed:
+        await db.rollback()
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "This account isn't allowed to sign in here")
     await db.commit()
     return _response(pair, user)
 

@@ -1,7 +1,7 @@
 name: CI
 
 on:
-  # Manual dev deploys run these checks as the first stage of deploy-dev.yml, and
+  # Pushes to main run these checks as the first stage of deploy-dev.yml, and
   # releases as the first stage of release.yml, through workflow_call.
   # Changes that touch only Markdown files don't run it.
   push:

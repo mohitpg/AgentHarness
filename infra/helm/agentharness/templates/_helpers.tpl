@@ -80,32 +80,6 @@ capabilities:
   value: "postgresql://{{ $target }}"
 {{- end }}
 
-{{/* RabbitMQ URL from the data chart's password secret (hex, URL-safe). */}}
-{{- define "agentharness.rabbitmqEnv" -}}
-{{- $mq := .Values.rabbitmq -}}
-- name: RABBITMQ_PASSWORD
-  valueFrom:
-    secretKeyRef:
-      name: {{ $mq.passwordSecret.name }}
-      key: {{ $mq.passwordSecret.key }}
-- name: RABBITMQ_URL
-  value: "amqp://{{ $mq.user }}:$(RABBITMQ_PASSWORD)@{{ $mq.host }}:5672/"
-{{- end }}
-
-{{/* Env vars from single keys of the app secret. Optional, so a key the
-     workflow leaves out (e.g. an unused provider's API key) doesn't block the
-     pod. Call with (dict "root" $ "keys" (list "A2A_AUTH_TOKEN")). */}}
-{{- define "agentharness.secretKeyEnv" -}}
-{{- range .keys }}
-- name: {{ . }}
-  valueFrom:
-    secretKeyRef:
-      name: {{ $.root.Values.secretName }}
-      key: {{ . }}
-      optional: true
-{{- end }}
-{{- end }}
-
 {{- define "agentharness.uploadsBucket" -}}
 {{- if .Values.uploads.bucket -}}
 {{- .Values.uploads.bucket -}}
@@ -125,8 +99,8 @@ capabilities:
       bucketName: {{ include "agentharness.uploadsBucket" . }}
       mountOptions: {{ .Values.uploads.mountOptions | quote }}
 {{- else }}
-  # Pod-local scratch: chat images work, but the worker can't read the api's
-  # RAG uploads.
+  # Pod-local scratch: the runner can't read what the api staged, so document
+  # uploads and attachments don't work.
   emptyDir: {}
 {{- end }}
 {{- end }}

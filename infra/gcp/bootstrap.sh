@@ -38,7 +38,7 @@ namespace() { echo "agentharness-$1"; }
 ip_name() { echo "agentharness-$1-ip"; }
 uploads_bucket() { echo "${PROJECT_ID}-agentharness-uploads-$1"; }
 backup_bucket() { echo "${PROJECT_ID}-agentharness-pg-backups-$1"; }
-APP_KSA=agentharness    # the app chart's serviceAccount.name (api + worker pods)
+APP_KSA=agentharness    # the app chart's serviceAccount.name (api + runner pods)
 PG_KSA=agentharness-pg  # CNPG names the instances' ServiceAccount after the Cluster
 
 log() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
@@ -106,9 +106,9 @@ step_registry() {
       --repository-format docker --description "AgentHarness images"
   fi
 
-  # Every push to main pushes seven images (the torch ones are large). Keep
-  # release versions (v*) and the 10 newest of each image, delete the rest of
-  # the sha-* builds after 30 days, and untagged leftovers after 7.
+  # Every push to main pushes three images (api, runner, sandbox). Keep release
+  # versions (v*) and the 10 newest of each image, delete the rest of the sha-*
+  # builds after 30 days, and untagged leftovers after 7.
   local policy
   policy="$(mktemp)"
   cat >"$policy" <<'EOF'
@@ -170,7 +170,7 @@ step_identity() {
   for env in "${ENVS[@]}"; do
     local ns
     ns="$(namespace "$env")"
-    # api + worker pods: read/write uploads through GCS FUSE.
+    # api + runner pods: read/write uploads through GCS FUSE.
     bucket_binding "$(uploads_bucket "$env")" "$(ksa_principal "$ns" "$APP_KSA")" roles/storage.objectUser
     # Postgres instances: Barman Cloud writes and prunes backups, and checks
     # the bucket exists (storage.buckets.get).
@@ -293,15 +293,6 @@ step_data() {
     ns="$(namespace "$env")"
     create_namespace "$ns"
 
-    # RabbitMQ only reads the password when its volume is empty, so this is
-    # generated once and never replaced. The app chart reads the same secret.
-    if exists kubectl -n "$ns" get secret agentharness-rabbitmq; then
-      skip "secret $ns/agentharness-rabbitmq"
-    else
-      kubectl -n "$ns" create secret generic agentharness-rabbitmq \
-        --from-literal password="$(openssl rand -hex 24)"
-    fi
-
     helm upgrade --install agentharness-data "$chart" \
       --namespace "$ns" \
       -f "$chart/values-$env.yaml" \
@@ -336,14 +327,17 @@ EOF
     echo "  $env: API_HOST = $host   ($(ip_name "$env") = $ip)"
   done
   cat <<'EOF'
-Optional per environment: AUTH_ADMIN_EMAILS (comma-separated; set it for
-production so the first sign-in isn't made admin). Optional repository
-variable: GKE_CLUSTER, if the cluster isn't named agentharness.
+Per environment, strongly recommended: AUTH_ALLOWED_EMAILS (comma-separated;
+signed-in users run models on your key). Optional: AUTH_ADMIN_EMAILS (set it
+for production so the first sign-in isn't made admin) and USER_SPEND_LIMIT_USD
+(per user, per 30 days). Optional repository variable: GKE_CLUSTER, if the
+cluster isn't named agentharness.
 
-Environment secrets (both environments): SECRET_KEY, A2A_AUTH_TOKEN,
-OPENROUTER_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY, SERPER_API_KEY,
-GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, OPENOBSERVE_AUTH_TOKEN.
-RabbitMQ's password stays in the cluster (secret agentharness-rabbitmq).
+Environment secrets (both environments): SECRET_KEY and CREDENTIALS_KEY
+(required; e.g. `openssl rand -hex 32`, different per environment),
+OPENROUTER_API_KEY, SERPER_API_KEY, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET,
+OPENOBSERVE_AUTH_TOKEN, and for the GitHub App GH_APP_ID, GH_APP_SLUG,
+GH_APP_CLIENT_ID, GH_APP_CLIENT_SECRET, GH_APP_PRIVATE_KEY (the PEM).
 
 OPENOBSERVE_AUTH_TOKEN is base64("email:password") of the OpenObserve user;
 for the root user, print it with:
