@@ -47,16 +47,27 @@ KINDS = ["agent", "index_document", "sandbox_gc"]
 
 
 def _sandbox_provider(settings: RunnerSettings) -> SandboxProvider | None:
-    provider = make_provider(
-        settings.sandbox_provider,
-        image=settings.sandbox_image,
-        cpus=settings.sandbox_cpus,
-        memory=settings.sandbox_memory,
-        pids=settings.sandbox_pids,
-        network=settings.sandbox_network,
-        allowlist_network=settings.sandbox_allowlist_network,
-        proxy_url=settings.sandbox_proxy_url,
-    )
+    options: dict[str, object] = {
+        "image": settings.sandbox_image,
+        "cpus": settings.sandbox_cpus,
+        "memory": settings.sandbox_memory,
+        "proxy_url": settings.sandbox_proxy_url,
+    }
+    if settings.sandbox_provider.strip().lower() == "k8s":
+        options |= {
+            "namespace": settings.sandbox_namespace,
+            "runtime_class": settings.sandbox_runtime_class,
+            "workspace_size": settings.sandbox_workspace_size,
+            "ephemeral_storage": settings.sandbox_ephemeral_storage,
+            "ready_timeout": settings.sandbox_ready_timeout_seconds,
+        }
+    else:
+        options |= {
+            "pids": settings.sandbox_pids,
+            "network": settings.sandbox_network,
+            "allowlist_network": settings.sandbox_allowlist_network,
+        }
+    provider = make_provider(settings.sandbox_provider, **options)
     if provider is None:
         logger.info("SANDBOX_PROVIDER=none: repository sessions will be refused")
     return provider

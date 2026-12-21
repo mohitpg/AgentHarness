@@ -8,7 +8,7 @@
 #   PROJECT_ID=my-project bash infra/gcp/bootstrap.sh data     # just the named steps
 #
 # Steps: apis cluster registry network buckets identity github addons
-#        observability data summary
+#        sandbox observability data summary
 #
 # Every step is safe to re-run: it creates what's missing and leaves existing
 # resources (and generated passwords) as they are.
@@ -17,7 +17,8 @@
 # (mohitpg/AgentHarness), OPENOBSERVE_EMAIL / OPENOBSERVE_PASSWORD (the OpenObserve
 # root user; the password is generated if unset), and chart versions to pin:
 # CERT_MANAGER_VERSION, CNPG_CHART_VERSION, BARMAN_PLUGIN_CHART_VERSION,
-# OPENOBSERVE_CHART_VERSION (unset = the latest chart).
+# OPENOBSERVE_CHART_VERSION (unset = the latest chart). AGENT_SANDBOX_VERSION is
+# the Agent Sandbox controller release (v1.0.6, the one GKE documents).
 set -euo pipefail
 
 PROJECT_ID="${PROJECT_ID:?set PROJECT_ID to your GCP project id}"
@@ -32,13 +33,16 @@ WIF_POOL=github
 WIF_PROVIDER=agentharness
 DEPLOYER_SA="gh-deployer@${PROJECT_ID}.iam.gserviceaccount.com"
 OBSERVABILITY_NS=observability
+AGENT_SANDBOX_VERSION="${AGENT_SANDBOX_VERSION:-v1.0.6}"
 
 # Names shared with the Helm charts' defaults (infra/helm/agentharness*/values.yaml).
 namespace() { echo "agentharness-$1"; }
+sandbox_namespace() { echo "agentharness-sandboxes-$1"; }
 ip_name() { echo "agentharness-$1-ip"; }
 uploads_bucket() { echo "${PROJECT_ID}-agentharness-uploads-$1"; }
 backup_bucket() { echo "${PROJECT_ID}-agentharness-pg-backups-$1"; }
-APP_KSA=agentharness    # the app chart's serviceAccount.name (api + runner pods)
+APP_KSA=agentharness    # the app chart's serviceAccount.name (api pods)
+RUNNER_KSA=agentharness-runner  # its runner.serviceAccount.name (runner pods)
 PG_KSA=agentharness-pg  # CNPG names the instances' ServiceAccount after the Cluster
 
 log() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
@@ -172,11 +176,12 @@ step_identity() {
     ns="$(namespace "$env")"
     # api + runner pods: read/write uploads through GCS FUSE.
     bucket_binding "$(uploads_bucket "$env")" "$(ksa_principal "$ns" "$APP_KSA")" roles/storage.objectUser
+    bucket_binding "$(uploads_bucket "$env")" "$(ksa_principal "$ns" "$RUNNER_KSA")" roles/storage.objectUser
     # Postgres instances: Barman Cloud writes and prunes backups, and checks
     # the bucket exists (storage.buckets.get).
     bucket_binding "$(backup_bucket "$env")" "$(ksa_principal "$ns" "$PG_KSA")" roles/storage.objectAdmin
     bucket_binding "$(backup_bucket "$env")" "$(ksa_principal "$ns" "$PG_KSA")" roles/storage.legacyBucketReader
-    echo "    $ns: $APP_KSA → $(uploads_bucket "$env"), $PG_KSA → $(backup_bucket "$env")"
+    echo "    $ns: $APP_KSA, $RUNNER_KSA → $(uploads_bucket "$env"), $PG_KSA → $(backup_bucket "$env")"
   done
 }
 
@@ -250,6 +255,31 @@ step_addons() {
     ${BARMAN_PLUGIN_CHART_VERSION:+--version "$BARMAN_PLUGIN_CHART_VERSION"} \
     --namespace cnpg-system \
     --wait --timeout 10m
+}
+
+step_sandbox() {
+  log "Agent Sandbox $AGENT_SANDBOX_VERSION and the sandbox namespaces"
+  kube_credentials
+  # The controller that runs one gVisor pod per Sandbox resource. gVisor itself
+  # is built into Autopilot. Server-side apply: the CRDs are too large for
+  # client-side apply's annotation.
+  kubectl apply --server-side --force-conflicts -f \
+    "https://github.com/kubernetes-sigs/agent-sandbox/releases/download/${AGENT_SANDBOX_VERSION}/sandbox-with-extensions.yaml"
+  kubectl -n agent-sandbox-system rollout status deployment/agent-sandbox-controller --timeout 10m
+
+  # RBAC, NetworkPolicies and a quota per env. Here rather than in the app
+  # chart because the deployer can't create RBAC.
+  for env in "${ENVS[@]}"; do
+    local ns
+    ns="$(sandbox_namespace "$env")"
+    create_namespace "$ns"
+    # Kubernetes itself refuses a privileged, root or host-mounting pod here.
+    kubectl label namespace "$ns" pod-security.kubernetes.io/enforce=restricted --overwrite >/dev/null
+    helm upgrade --install agentharness-sandbox "$REPO_ROOT/infra/helm/agentharness-sandbox" \
+      --namespace "$ns" \
+      --set appNamespace="$(namespace "$env")" \
+      --set runnerServiceAccount="$RUNNER_KSA"
+  done
 }
 
 step_observability() {
@@ -349,7 +379,7 @@ OpenObserve UI: kubectl -n observability port-forward svc/openobserve 5080
 EOF
 }
 
-STEPS=(apis cluster registry network buckets identity github addons observability data summary)
+STEPS=(apis cluster registry network buckets identity github addons sandbox observability data summary)
 
 main() {
   local steps=("$@")

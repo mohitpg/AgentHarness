@@ -30,6 +30,15 @@ app.kubernetes.io/name: {{ .name }}
 {{- printf "%s/%s:%s" $registry .name (required "image.tag is required, e.g. --set image.tag=sha-abc1234" $v.image.tag) -}}
 {{- end }}
 
+{{/* The api Service as other namespaces see it. */}}
+{{- define "agentharness.apiHost" -}}
+{{- printf "api.%s.svc.cluster.local" .Release.Namespace -}}
+{{- end }}
+
+{{- define "agentharness.sandboxNamespace" -}}
+{{- .Values.sandbox.namespace | default (printf "agentharness-sandboxes-%s" (include "agentharness.env" .)) -}}
+{{- end }}
+
 {{/* Pod annotations: restart on ConfigMap or app-secret changes. */}}
 {{- define "agentharness.podAnnotations" -}}
 checksum/config: {{ include (print .Template.BasePath "/configmap.yaml") . | sha256sum }}

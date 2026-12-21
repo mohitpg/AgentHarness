@@ -18,8 +18,7 @@ data:
   # Advertised in the /a2a agent card.
   PUBLIC_BASE_URL: {{ printf "https://%s" .Values.ingress.host | quote }}
   {{- end }}
-  # No sandbox backend on the cluster yet: chat, web and document sessions
-  # work, repository sessions are refused with a clear message.
+  # k8s: repository sessions run in GKE Agent Sandbox pods (see runner.yaml).
   SANDBOX_PROVIDER: {{ .Values.runner.sandboxProvider | quote }}
   # Under the /data mount (the uploads bucket) in the api and runner pods: the
   # api stages a file, the runner reads it from the same path.

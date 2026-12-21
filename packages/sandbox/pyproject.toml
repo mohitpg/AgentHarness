@@ -1,10 +1,12 @@
 [project]
 name = "agentharness-sandbox"
 version = "0.1.0"
-description = "AgentHarness sandboxes: the SandboxProvider protocol, an in-memory backend and a Docker backend"
+description = "AgentHarness sandboxes: the SandboxProvider protocol, with in-memory, Docker and Kubernetes backends"
 requires-python = ">=3.12"
 dependencies = [
     "docker>=7.1",
+    "kubernetes>=31.0",
+    "websocket-client>=1.8",   # exec frames (sandbox.k8s); also a kubernetes dependency
 ]
 
 [dependency-groups]

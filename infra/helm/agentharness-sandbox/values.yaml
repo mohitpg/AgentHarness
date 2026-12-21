@@ -1,0 +1,30 @@
+# Installed once per environment, into the sandboxes' own namespace, by the
+# `sandbox` step of infra/gcp/bootstrap.sh:
+#
+#   helm upgrade --install agentharness-sandbox infra/helm/agentharness-sandbox \
+#     -n agentharness-sandboxes-dev --set appNamespace=agentharness-dev
+#
+# Needs the Agent Sandbox controller, which the same step installs.
+
+# Namespace of the agentharness chart (api, runner, egress proxy). Required.
+appNamespace: ""
+
+# The runner's ServiceAccount there (the app chart's runner.serviceAccount.name).
+runnerServiceAccount: agentharness-runner
+
+# Upper bounds for the environment, so a bug can't start pods without limit.
+# Idle sandboxes are paused (no pod) after 30 minutes and keep their volume for
+# 7 days. A session over a limit fails to start with a clear error.
+quota:
+  pods: 20
+  volumes: 100
+
+# What network_mode=full may not reach: private ranges (pods, services, nodes,
+# the VPC), link-local (the metadata server) and GKE's managed service range.
+blockedCidrs:
+  - 10.0.0.0/8
+  - 172.16.0.0/12
+  - 192.168.0.0/16
+  - 100.64.0.0/10
+  - 169.254.0.0/16
+  - 34.118.224.0/20

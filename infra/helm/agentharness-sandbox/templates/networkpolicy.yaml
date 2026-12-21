@@ -1,0 +1,82 @@
+# Policies add up, so everything starts closed and the pod's network label
+# (the project's network mode) opens what it needs. The runner's exec goes
+# through the API server and kubelet, not the pod network.
+#
+# Every mode reaches the API's git proxy, or the session couldn't clone:
+# directly, or through the egress proxy in allowlist mode. The API is public
+# anyway, and git there needs the session's own token.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  labels:
+    {{- include "agentharness-sandbox.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  egress:
+    # DNS only: kube-dns, NodeLocal DNSCache, and Cloud DNS, which answers on
+    # the metadata address. Metadata itself (port 80) stays closed.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+        - ipBlock:
+            cidr: 169.254.20.10/32
+        - ipBlock:
+            cidr: 169.254.169.254/32
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allowlist
+  labels:
+    {{- include "agentharness-sandbox.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      agentharness.dev/network: allowlist
+  policyTypes: [Egress]
+  egress:
+    - to:
+        {{- include "agentharness-sandbox.appPeer" (dict "root" $ "name" "egress") | nindent 8 }}
+      ports:
+        - {protocol: TCP, port: 3128}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: git
+  labels:
+    {{- include "agentharness-sandbox.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: agentharness.dev/network, operator: In, values: [none, full]}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        {{- include "agentharness-sandbox.appPeer" (dict "root" $ "name" "api") | nindent 8 }}
+      ports:
+        - {protocol: TCP, port: 8000}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: full
+  labels:
+    {{- include "agentharness-sandbox.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      agentharness.dev/network: full
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- toYaml .Values.blockedCidrs | nindent 14 }}

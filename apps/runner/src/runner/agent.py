@@ -451,8 +451,8 @@ class AgentRunner:
         if self.sandboxes is None:
             raise RepoUnavailable(
                 f"This project is linked to {project.repo}, but this server runs without a "
-                "sandbox (SANDBOX_PROVIDER=none). Repository sessions need a runner on a "
-                "machine with Docker; chat, web and document sessions still work."
+                "sandbox (SANDBOX_PROVIDER=none). Repository sessions need one "
+                "(docker or k8s); chat, web and document sessions still work."
             )
         await emit(EventType.SANDBOX_STATUS, {"status": "preparing"})
         box = await self.sandboxes.resume(session.sandbox_id) if session.sandbox_id else None

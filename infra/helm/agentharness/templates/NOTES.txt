@@ -8,6 +8,11 @@ On the first deploy the certificate takes a while to provision:
   kubectl -n {{ .Release.Namespace }} describe managedcertificate api
 {{- end }}
 
-Pods (api, runner):
+Pods (api, runner, egress):
   kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
   kubectl -n {{ .Release.Namespace }} logs deploy/api
+{{- if eq .Values.runner.sandboxProvider "k8s" }}
+
+Sandboxes, one per repository session:
+  kubectl -n {{ include "agentharness.sandboxNamespace" . }} get sandboxes,pods,pvc
+{{- end }}

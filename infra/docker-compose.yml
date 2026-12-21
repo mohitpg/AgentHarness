@@ -56,7 +56,8 @@ services:
   # ── Sandbox egress proxy ─────────────────────────────────────────────────
   # Sandboxes in network_mode=allowlist join the internal network
   # `agentharness-sandbox`, which has no route out; this proxy is on it and on
-  # the default network, and lets through only infra/egress/allowlist.txt.
+  # the default network, and lets through only
+  # infra/helm/agentharness/files/egress/allowlist.txt (shared with the cluster).
   egress:
     image: ubuntu/squid:latest
     container_name: agentharness-egress
@@ -66,8 +67,8 @@ services:
       - -c
       - grep -v '^[^#]*:' /etc/hosts > /tmp/hosts4; exec entrypoint.sh -f /etc/squid/squid.conf -NYC
     volumes:
-      - ./egress/squid.conf:/etc/squid/squid.conf:ro
-      - ./egress/allowlist.txt:/etc/squid/allowlist.txt:ro
+      - ./helm/agentharness/files/egress/squid.conf:/etc/squid/squid.conf:ro
+      - ./helm/agentharness/files/egress/allowlist.txt:/etc/squid/allowlist.txt:ro
     # So the proxy can reach the API's git proxy on the host (Linux needs this;
     # Docker Desktop resolves the name already).
     extra_hosts:

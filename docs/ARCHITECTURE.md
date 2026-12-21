@@ -102,21 +102,25 @@ sandbox.
 
 ## Sandbox and git
 
-- One container per session, from `infra/docker/sandbox.Dockerfile`: uid 1000,
-  all capabilities dropped, no-new-privileges, CPU/memory/pid limits, the
-  workspace on a per-session volume.
-- Network modes per project: `none`; `full` (the default bridge); `allowlist`
-  (default): the internal Docker network `agentharness-sandbox`, whose only exit
-  is the egress proxy in `infra/egress` (Squid with a domain allowlist).
+- One sandbox per session, from `infra/docker/sandbox.Dockerfile`: uid 1000,
+  all capabilities dropped, no-new-privileges, CPU/memory limits, the
+  workspace on a per-session volume. `SANDBOX_PROVIDER` picks the backend:
+  `docker` (a local container) or `k8s` (a gVisor pod through GKE Agent Sandbox,
+  driven over the Kubernetes exec API).
+- Network modes per project: `none`, `full`, and `allowlist` (default), whose
+  only exit is the egress proxy (Squid with the domain allowlist in
+  `infra/helm/agentharness/files/egress`). Docker enforces them with networks,
+  the cluster with the NetworkPolicies in `infra/helm/agentharness-sandbox`:
+  sandboxes can't reach Postgres, Redis or the metadata server in any mode. In
+  the cluster `none` still reaches the API's git proxy, so the repo can be cloned.
 - The sandbox's git remote is the API's `/git/{session}.git`, authenticated by a
   session-scoped token. The proxy adds the real installation token and refuses
   pushes to any ref but the session branch. The runner fetches and merges before
   each run and push, commits leftovers when a run ends, and never force-pushes.
+- In the cluster only the runner's ServiceAccount may manage sandboxes, and only
+  in the sandbox namespace. Sandbox pods have no token and no permissions.
 - Cleanup: a sandbox idle for 30 minutes is stopped; one idle for 7 days is
   deleted with its volume (the branch keeps the work).
-- The hosted deployment runs with `SANDBOX_PROVIDER=none` until a GKE sandbox
-  backend exists: chat, web and document sessions work, repository sessions are
-  refused with a clear message.
 
 ## Desktop git sync
 

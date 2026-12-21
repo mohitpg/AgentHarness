@@ -7,7 +7,8 @@
 #   PROJECT_ID=my-project ENVS=dev bash infra/gcp/stop.sh   # just one env
 #
 # Autopilot bills the pods' resource requests, so pausing scales every
-# Deployment and StatefulSet to zero and hibernates the CloudNativePG cluster.
+# Deployment and StatefulSet to zero, suspends the session sandboxes and
+# hibernates the CloudNativePG cluster.
 # The cluster, volumes, secrets, IPs and Ingress stay, so nothing is lost and
 # resuming takes minutes, not a re-bootstrap. Deleting the cluster would save
 # only its management fee, which the GKE free tier covers for one cluster.
@@ -17,7 +18,7 @@
 # to re-run.
 #
 # Optional env: REGION (us-central1), CLUSTER (agentharness), ENVS ("dev prod").
-# The shared namespaces (OpenObserve, cert-manager, the CNPG operator) are
+# The shared namespaces (OpenObserve, cert-manager, the operators) are
 # paused only when every env is, and resumed with any env.
 set -euo pipefail
 
@@ -31,10 +32,11 @@ PG_CLUSTER=agentharness-pg  # postgres.name in infra/helm/agentharness-data/valu
 OBSERVABILITY_NS=observability
 # Resume brings these up first: the CNPG operator and its webhooks must run
 # before the Postgres clusters can wake.
-ADDON_NAMESPACES=(cert-manager cnpg-system)
+ADDON_NAMESPACES=(cert-manager cnpg-system agent-sandbox-system)
 ANNOTATION=agentharness.io/paused-replicas
 
 namespace() { echo "agentharness-$1"; }
+sandbox_namespace() { echo "agentharness-sandboxes-$1"; }
 
 log() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 exists() { "$@" >/dev/null 2>&1; }
@@ -95,6 +97,24 @@ resume_namespace() {  # <namespace>
   wait_rollouts "$1" deployment
 }
 
+# ── Session sandboxes (GKE Agent Sandbox) ────────────────────────────────────
+
+# Suspending removes the pods and keeps the /workspace volumes. Nothing to undo
+# on resume: the runner wakes a sandbox when its session next runs.
+suspend_sandboxes() {  # <namespace>
+  local ns=$1 name count=0
+  exists kubectl get crd sandboxes.agents.x-k8s.io || return 0
+  for name in $(kubectl -n "$ns" get sandboxes.agents.x-k8s.io -o name); do
+    kubectl -n "$ns" patch "$name" --type merge -p '{"spec":{"operatingMode":"Suspended"}}' >/dev/null
+    count=$((count + 1))
+  done
+  # The controller has to finish before it is itself paused.
+  if [ -n "$(kubectl -n "$ns" get pods -o name)" ]; then
+    kubectl -n "$ns" wait pods --all --for delete --timeout 5m >/dev/null
+  fi
+  echo "    $ns: $count sandboxes suspended"
+}
+
 # ── Postgres (CloudNativePG declarative hibernation) ─────────────────────────
 
 set_backups_suspended() {  # <namespace> <true|false>
@@ -147,13 +167,14 @@ pause() {
     ns="$(namespace "$env")"
     log "Pausing $ns"
     pause_namespace "$ns"
+    suspend_sandboxes "$(sandbox_namespace "$env")"
     hibernate_pg "$ns"
   done
 
   if shared_too; then
     log "Pausing $OBSERVABILITY_NS and the add-ons"
     pause_namespace "$OBSERVABILITY_NS"
-    # Last: the CNPG operator had to run to hibernate the clusters.
+    # Last: the operators had to run to suspend sandboxes and hibernate Postgres.
     for ns in "${ADDON_NAMESPACES[@]}"; do pause_namespace "$ns"; done
   fi
 

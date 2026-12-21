@@ -1,0 +1,9 @@
+apiVersion: v2
+name: agentharness-sandbox
+description: >-
+  The namespace-level guard rails for one environment's sandboxes: what the
+  runner may do there, what sandboxes may reach, and how many can run. Installed
+  by infra/gcp/bootstrap.sh, because CI's deployer can't create RBAC.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

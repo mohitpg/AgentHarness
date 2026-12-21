@@ -27,7 +27,7 @@ spec:
         gke-gcsfuse/volumes: "true"
         {{- end }}
     spec:
-      serviceAccountName: {{ .Values.serviceAccount.name }}
+      serviceAccountName: {{ .Values.runner.serviceAccount.name }}
       securityContext:
         {{- include "agentharness.podSecurityContext" . | nindent 8 }}
       # Runs cut off by a shutdown aren't lost: their lease expires and another
@@ -46,6 +46,29 @@ spec:
             {{- include "agentharness.databaseEnv" . | nindent 12 }}
             - name: RUNNER_CONCURRENCY
               value: {{ .Values.runner.concurrency | quote }}
+            {{- if eq .Values.runner.sandboxProvider "k8s" }}
+            - name: SANDBOX_NAMESPACE
+              value: {{ include "agentharness.sandboxNamespace" . }}
+            - name: SANDBOX_IMAGE
+              value: {{ include "agentharness.image" (dict "root" $ "name" "sandbox") }}
+            - name: SANDBOX_CPUS
+              value: {{ .Values.sandbox.cpus | quote }}
+            - name: SANDBOX_MEMORY
+              value: {{ .Values.sandbox.memory | quote }}
+            - name: SANDBOX_EPHEMERAL_STORAGE
+              value: {{ .Values.sandbox.ephemeralStorage | quote }}
+            - name: SANDBOX_WORKSPACE_SIZE
+              value: {{ .Values.sandbox.workspaceSize | quote }}
+            - name: SANDBOX_IDLE_STOP_MINUTES
+              value: {{ .Values.sandbox.idleStopMinutes | quote }}
+            - name: SANDBOX_DELETE_DAYS
+              value: {{ .Values.sandbox.deleteDays | quote }}
+            # Sandboxes are in another namespace, so full service names.
+            - name: SANDBOX_PROXY_URL
+              value: "http://egress.{{ .Release.Namespace }}.svc.cluster.local:3128"
+            - name: SANDBOX_GIT_BASE_URL
+              value: "http://{{ include "agentharness.apiHost" . }}:8000"
+            {{- end }}
           resources:
             {{- toYaml .Values.runner.resources | nindent 12 }}
           securityContext:

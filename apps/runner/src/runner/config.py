@@ -74,7 +74,8 @@ class RunnerSettings(BaseSettings):
 
     # ── Sandbox (repo sessions) ───────────────────────────────────────────────
     # none: repo sessions are refused with a clear message; docker: one hardened
-    # container per session on this machine's Docker; memory: tests only.
+    # container per session on this machine's Docker; k8s: one gVisor pod per
+    # session through GKE Agent Sandbox (set by the Helm chart); memory: tests only.
     sandbox_provider: str = "none"
     sandbox_image: str = "agentharness-sandbox:latest"
     sandbox_cpus: float = 2.0
@@ -86,6 +87,13 @@ class RunnerSettings(BaseSettings):
     # Empty values turn the proxy off (allowlist then behaves like full).
     sandbox_allowlist_network: str = "agentharness-sandbox"
     sandbox_proxy_url: str = "http://egress:3128"
+    # SANDBOX_PROVIDER=k8s. SANDBOX_MEMORY is then a Kubernetes quantity (4Gi), and
+    # SANDBOX_PROXY_URL / SANDBOX_GIT_BASE_URL are the in-cluster addresses.
+    sandbox_namespace: str = "agentharness-sandboxes"
+    sandbox_runtime_class: str = "gvisor"
+    sandbox_workspace_size: str = "10Gi"
+    sandbox_ephemeral_storage: str = "5Gi"
+    sandbox_ready_timeout_seconds: float = 420
     # Idle sandboxes are stopped after this many minutes and deleted (with
     # their volume) after this many days; the branch keeps the work.
     sandbox_idle_stop_minutes: float = 30

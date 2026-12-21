@@ -74,7 +74,7 @@ SANDBOX_PROVIDER=docker
 | `SERPER_API_KEY` | Web search |
 | `CREDENTIALS_KEY` | Encrypts stored MCP/agent headers and project env (API and runner, same value) |
 | `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY` (or `_PATH`) | The GitHub App for repository sessions (contents and pull requests read/write; callback `<API>/github/callback`) |
-| `SANDBOX_PROVIDER` | `none` (default: repo sessions refused), `docker` |
+| `SANDBOX_PROVIDER` | `none` (default: repo sessions refused), `docker`, or `k8s` (set by the Helm chart) |
 | `SANDBOX_ALLOWLIST_NETWORK`, `SANDBOX_PROXY_URL` | The egress proxy for `allowlist` projects; defaults match `infra/docker-compose.yml`. Empty turns it off |
 | `AUTH_ALLOWED_EMAILS` | Only these emails can sign in. Set it anywhere others can reach the API |
 | `AUTH_ADMIN_EMAILS` | Emails given the admin role (empty: the first user) |
@@ -127,7 +127,7 @@ Sign in with Google in the desktop app and start a session.
 | `make evals MODEL=<id>[,<id>]` | Run the eval suite in Docker sandboxes and print pass rate, turns, tokens and cost per model |
 
 Sandbox egress: `allowlist` projects reach only the domains in
-[`infra/egress/allowlist.txt`](infra/egress/allowlist.txt). Edit it and run
+[`allowlist.txt`](infra/helm/agentharness/files/egress/allowlist.txt). Edit it and run
 `docker compose -f infra/docker-compose.yml restart egress`.
 
 On Windows, Postgres is on host port **5433** so it won't clash with a native
@@ -142,7 +142,7 @@ apps/
   desktop/      Electron + React client and git sync
 packages/
   harness/      Agent loop, provider, context, tools, permissions, subagents, skills
-  sandbox/      SandboxProvider protocol, Docker backend
+  sandbox/      SandboxProvider protocol, Docker and Kubernetes backends
   store/        Models, migrations, event log, run queue
   schemas/      Event wire contract
   rag/ mcp/ github/ telemetry/
@@ -150,8 +150,8 @@ evals/          Fixture repos with hidden tests (make evals)
 infra/
   docker-compose.yml   Local Postgres, Redis, OpenObserve, egress proxy
   docker/              api/runner Dockerfile and the sandbox image
-  egress/              Squid config and domain allowlist for sandboxes
-  helm/                agentharness (api, runner, migrations), agentharness-data (Postgres, Redis)
+  helm/                agentharness (api, runner, egress proxy, migrations), agentharness-data
+                       (Postgres, Redis), agentharness-sandbox (sandbox permissions, network rules)
   gcp/                 GKE bootstrap and pause/resume scripts
 .github/workflows/     CI, image builds, deploys, desktop builds, releases
 ```
@@ -169,9 +169,8 @@ The backend runs on GKE Autopilot with Helm, deployed by GitHub Actions:
 | Push to `main` | CI → build `api`, `runner`, `sandbox` images → deploy to **dev** → dev desktop installers |
 | Publish a release `vX.Y.Z` | Retag the tested images → deploy to **prod** → attach installers to the release |
 
-The cluster runs with `SANDBOX_PROVIDER=none` until a GKE sandbox backend
-exists: chat, web and document sessions work there, and repository sessions
-need a runner on a machine with Docker.
+Repository sessions run there in gVisor pods through GKE Agent Sandbox, so end
+users need only the desktop app (plus git for the optional folder sync).
 
 First-time cloud setup is one idempotent script, run from
 [Cloud Shell](https://shell.cloud.google.com):

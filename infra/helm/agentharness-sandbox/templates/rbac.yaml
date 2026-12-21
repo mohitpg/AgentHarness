@@ -1,0 +1,54 @@
+# The sandbox pods' identity: no permissions, no token, no IAM.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sandbox
+  labels:
+    {{- include "agentharness-sandbox.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+# What the runner needs (packages/sandbox/src/sandbox/k8s.py), in this
+# namespace only. The Agent Sandbox controller creates the pods and volumes.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: runner
+  labels:
+    {{- include "agentharness-sandbox.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [agents.x-k8s.io]
+    resources: [sandboxes]
+    verbs: [get, create, patch, delete]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, delete]
+  # exec over a WebSocket is a GET; newer versions also check create.
+  - apiGroups: [""]
+    resources: [pods/exec]
+    verbs: [get, create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: runner
+  labels:
+    {{- include "agentharness-sandbox.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: runner
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.runnerServiceAccount }}
+    namespace: {{ include "agentharness-sandbox.appNamespace" . }}
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: sandboxes
+  labels:
+    {{- include "agentharness-sandbox.labels" . | nindent 4 }}
+spec:
+  hard:
+    pods: {{ .Values.quota.pods | quote }}
+    persistentvolumeclaims: {{ .Values.quota.volumes | quote }}

@@ -1,0 +1,98 @@
+{{- if eq .Values.runner.sandboxProvider "k8s" }}
+{{- $sel := include "agentharness.selectorLabels" (dict "root" $ "name" "egress") }}
+# The only way out for sandboxes in network_mode=allowlist: Squid with the
+# domain allowlist in files/egress, which docker-compose uses too. Sandboxes
+# reach it from their own namespace (infra/helm/agentharness-sandbox).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agentharness-egress
+  labels:
+    {{- include "agentharness.labels" . | nindent 4 }}
+    {{- $sel | nindent 4 }}
+data:
+  squid.conf: |
+    {{- .Files.Get "files/egress/squid.conf" | replace "\r" "" | nindent 4 }}
+  allowlist.txt: |
+    {{- .Files.Get "files/egress/allowlist.txt" | replace "\r" "" | nindent 4 }}
+    # The API's git proxy in this cluster
+    {{ include "agentharness.apiHost" . }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: egress
+  labels:
+    {{- include "agentharness.labels" . | nindent 4 }}
+    {{- $sel | nindent 4 }}
+spec:
+  replicas: {{ .Values.egress.replicas }}
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      {{- $sel | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "agentharness.labels" . | nindent 8 }}
+        {{- $sel | nindent 8 }}
+      annotations:
+        checksum/egress: {{ print (.Files.Get "files/egress/squid.conf") (.Files.Get "files/egress/allowlist.txt") | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: squid
+          image: {{ .Values.egress.image }}
+          # As in docker-compose: squid.conf reads this IPv4-only hosts file.
+          command:
+            - sh
+            - -c
+            - grep -v '^[^#]*:' /etc/hosts > /tmp/hosts4; exec entrypoint.sh -f /etc/squid/squid.conf -NYC
+          ports:
+            - name: proxy
+              containerPort: 3128
+          readinessProbe:
+            tcpSocket:
+              port: proxy
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: proxy
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          resources:
+            {{- toYaml .Values.egress.resources | nindent 12 }}
+          # Starts as root and drops to the `proxy` user itself.
+          securityContext:
+            allowPrivilegeEscalation: false
+          volumeMounts:
+            - name: config
+              mountPath: /etc/squid/squid.conf
+              subPath: squid.conf
+            - name: config
+              mountPath: /etc/squid/allowlist.txt
+              subPath: allowlist.txt
+      volumes:
+        - name: config
+          configMap:
+            name: agentharness-egress
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: egress
+  labels:
+    {{- include "agentharness.labels" . | nindent 4 }}
+    {{- $sel | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- $sel | nindent 4 }}
+  ports:
+    - name: proxy
+      port: 3128
+      targetPort: proxy
+{{- end }}

@@ -13,9 +13,10 @@ After that, app deploys use only the [`agentharness`](../helm/agentharness) char
 | `registry` | Docker repository `agentharness` in Artifact Registry. A cleanup policy keeps `v*` releases and the 10 newest versions of each image, then deletes `sha-*` builds after 30 days |
 | `network` | Global static IPs `agentharness-dev-ip` and `agentharness-prod-ip` |
 | `buckets` | `<project>-agentharness-uploads-{dev,prod}` and `<project>-agentharness-pg-backups-{dev,prod}` |
-| `identity` | Workload Identity grants: KSA `agentharness` gets `storage.objectUser` on its env's uploads bucket. KSA `agentharness-pg` gets `storage.objectAdmin` and `storage.legacyBucketReader` on its env's backup bucket |
+| `identity` | Workload Identity grants: KSAs `agentharness` (api) and `agentharness-runner` get `storage.objectUser` on its env's uploads bucket. KSA `agentharness-pg` gets `storage.objectAdmin` and `storage.legacyBucketReader` on its env's backup bucket |
 | `github` | WIF pool `github` and provider `agentharness`, which accept only `mohitpg/AgentHarness`. Service account `gh-deployer` gets `artifactregistry.writer` on the repository and `container.developer` on the project |
 | `addons` | cert-manager, the CloudNativePG operator and the Barman Cloud plugin (in `cnpg-system`) |
+| `sandbox` | The [Agent Sandbox](https://github.com/kubernetes-sigs/agent-sandbox) controller, and per env a namespace `agentharness-sandboxes-<env>` with the [`agentharness-sandbox`](../helm/agentharness-sandbox) chart: the runner's permissions there, network policies and a quota |
 | `observability` | OpenObserve (`openobserve-standalone` chart) in `observability`, with its root user taken from the secret `openobserve-root` |
 | `data` | The [`agentharness-data`](../helm/agentharness-data) chart in each env namespace: Postgres + pgvector and Redis |
 | `summary` | Prints the GitHub variables and secrets to set |
@@ -60,13 +61,31 @@ listed at the top of the script.
    `GH_APP_PRIVATE_KEY` (the PEM as is). GitHub reserves the `GITHUB_` prefix, so
    the deploy workflow maps these to the app's `GITHUB_*` settings.
 
-The cluster runs with `SANDBOX_PROVIDER=none`: chat, web and document sessions
-work, and repository sessions are refused with a clear message until a GKE
-sandbox backend exists.
+### Sandboxes
+
+Each repository session runs in its own gVisor pod in `agentharness-sandboxes-<env>`.
+The pod starts on the session's first run (a few minutes if the cluster has to
+add a node), goes away after 30 idle minutes, and comes back with its files on
+the next message. Autopilot bills the pod only while it runs; its 10 GiB disk is
+billed until the session has been idle for 7 days and the sandbox is deleted.
+
+A cluster set up before this existed needs two steps **before** the next deploy:
+
+```bash
+PROJECT_ID=<your-project> bash infra/gcp/bootstrap.sh identity sandbox
+```
+
+To look at sandboxes, or to turn them off (`runner.sandboxProvider: none` in the
+chart values refuses repository sessions with a clear message):
+
+```bash
+kubectl -n agentharness-sandboxes-dev get sandboxes,pods,pvc
+kubectl -n agentharness-dev exec deploy/egress -- tail /var/log/squid/access.log   # allowlist hits and refusals
+```
 
 ## Deploying by hand (before the workflows exist)
 
-Build and push the api and runner images. Each one is named after its package
+Build and push the images. The api and runner ones are named after their package
 without the `agentharness-` prefix:
 
 ```bash
@@ -77,6 +96,8 @@ for img in api runner; do
   docker build -f infra/docker/python.Dockerfile --build-arg PACKAGE=agentharness-$img -t $REG/$img:$TAG . &&
   docker push $REG/$img:$TAG
 done
+docker build -f infra/docker/sandbox.Dockerfile -t $REG/sandbox:$TAG . &&
+docker push $REG/sandbox:$TAG
 ```
 
 Create the app secret from an env file that is never committed (one `KEY=value`
@@ -130,7 +151,8 @@ sizes are fixed when they're created. To grow one, edit its PVC.
 ## Pausing
 
 To stop paying for compute between sessions, [`stop.sh`](stop.sh) scales every
-Deployment and StatefulSet to zero and hibernates the Postgres clusters. Volumes,
+Deployment and StatefulSet to zero, suspends the sandboxes and hibernates the
+Postgres clusters. Volumes,
 secrets, IPs and the Ingress stay, so `resume` is back in a few minutes:
 
 ```bash
@@ -150,6 +172,7 @@ Delete the namespaces first. That releases the load balancers and the volumes'
 disks, which deleting the cluster alone can leave behind:
 
 ```bash
+kubectl delete namespace agentharness-sandboxes-dev agentharness-sandboxes-prod   # while the controller still runs
 kubectl delete namespace agentharness-dev agentharness-prod observability
 gcloud container clusters delete agentharness --region us-central1
 gcloud compute addresses delete agentharness-dev-ip agentharness-prod-ip --global

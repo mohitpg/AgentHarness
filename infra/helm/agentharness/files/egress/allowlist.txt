@@ -1,8 +1,9 @@
 # Domains sandboxes may reach in network_mode=allowlist. A leading dot also
-# matches subdomains. Restart the proxy after editing:
+# matches subdomains. The cluster picks up edits on deploy (which also adds the
+# API's in-cluster address). Locally, restart the proxy after editing:
 #   docker compose -f infra/docker-compose.yml restart egress
 
-# The API's git proxy (the sandbox's only git remote)
+# The API's git proxy (the sandbox's only git remote) on a local machine
 host.docker.internal
 
 # Python

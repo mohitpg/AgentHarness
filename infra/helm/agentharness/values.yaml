@@ -18,7 +18,7 @@ gcp:
 
 image:
   # Empty = <region>-docker.pkg.dev/<project>/agentharness. A component's image is
-  # <registry>/<name>:<tag>, with name api or runner.
+  # <registry>/<name>:<tag>, with name api, runner or sandbox.
   registry: ""
   tag: ""  # required: sha-<short commit> (dev) or vX.Y.Z (release)
   pullPolicy: IfNotPresent
@@ -74,7 +74,7 @@ uploads:
   # The images run as 10001:10001.
   mountOptions: implicit-dirs,uid=10001,gid=10001,file-mode=0660,dir-mode=0770
 
-# The api and runner pods' ServiceAccount. bootstrap.sh grants it the uploads
+# The api pods' ServiceAccount. bootstrap.sh grants it the uploads
 # bucket by Workload Identity principal, so it needs no annotation. Add
 # iam.gke.io/gcp-service-account here to impersonate a Google SA instead.
 serviceAccount:
@@ -107,14 +107,45 @@ runner:
   # Runs one runner pod executes at once. Agent runs mostly wait on the model;
   # indexing loads the embedding and reranker models.
   concurrency: 4
-  # none until the GKE sandbox backend exists: repository sessions are refused.
-  sandboxProvider: none
+  # k8s: each repository session gets a gVisor pod through GKE Agent Sandbox.
+  # Needs the `sandbox` step of infra/gcp/bootstrap.sh. none: repository
+  # sessions are refused with a clear message.
+  sandboxProvider: k8s
+  # The runner's own ServiceAccount, the only one allowed to manage sandboxes.
+  # Known to bootstrap.sh (uploads bucket) and the agentharness-sandbox chart.
+  serviceAccount:
+    name: agentharness-runner
+    annotations: {}
   resources:
     requests:
       cpu: "1"
       memory: 3Gi
     limits:
       memory: 3Gi
+
+# ── Sandboxes (runner.sandboxProvider=k8s) ───────────────────────────────────
+# One pod plus one volume per repository session. Autopilot bills the pod's
+# requests while it runs and the volume until it is deleted.
+sandbox:
+  namespace: ""  # empty = agentharness-sandboxes-<env>
+  cpus: 2
+  memory: 4Gi
+  ephemeralStorage: 5Gi  # outside /workspace: /tmp, package caches, tools
+  workspaceSize: 10Gi
+  idleStopMinutes: 30    # then the pod goes and the volume stays
+  deleteDays: 7          # then the volume goes too; the branch keeps the work
+
+# Squid, the way out for sandboxes in network_mode=allowlist. Edit
+# files/egress/allowlist.txt to change what they can reach.
+egress:
+  image: ubuntu/squid:latest
+  replicas: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 256Mi
 
 # ── Migrations ───────────────────────────────────────────────────────────────
 # `alembic upgrade head` from the api image, as a pre-install/pre-upgrade hook,

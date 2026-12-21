@@ -15,7 +15,7 @@ Network: `none` gets no network at all. `full` attaches to `network` (default
 `bridge`) and reaches the API's git proxy through `host.docker.internal`.
 `allowlist` attaches to `allowlist_network`, an internal Docker network whose
 only way out is the egress proxy at `proxy_url` (a domain allowlist, see
-infra/egress). All HTTP(S), git to the API included, goes through it, so a
+infra/helm/agentharness/files/egress). All HTTP(S), git to the API included, goes through it, so a
 domain that isn't listed fails from inside the sandbox.
 """
 

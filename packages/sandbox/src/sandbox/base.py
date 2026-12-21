@@ -64,7 +64,7 @@ class BackgroundJob:
 @dataclass
 class SandboxSpec:
     session_id: str
-    # none | allowlist | full (enforced by the egress proxy, see DockerProvider)
+    # none | allowlist | full (enforced by the backend: see docker.py and k8s.py)
     network_mode: str = "allowlist"
     env: dict[str, str] = field(default_factory=dict)
     labels: dict[str, str] = field(default_factory=dict)
